@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getCodexUsage, type CodexUsageResponse } from '../api'
@@ -104,7 +104,7 @@ export function useCodexUsage(id?: number) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     staleTime: (query) =>
-      query.state.data?.failures
+      query.state.data
         ? Math.max(0, query.state.data.nextAt - query.state.dataUpdatedAt)
         : 0,
     refetchInterval: (query) => {
@@ -116,6 +116,15 @@ export function useCodexUsage(id?: number) {
     },
     gcTime: 0,
   })
+  // Mounting a dialog only subscribes to the row's snapshot. Resuming a
+  // suspended page is different: revalidate it even after a short absence.
+  const wasActive = useRef(foregroundActive)
+  const { refetch } = query
+  useEffect(() => {
+    const resumed = foregroundActive && !wasActive.current
+    wasActive.current = foregroundActive
+    if (resumed && id) void refetch({ cancelRefetch: false })
+  }, [foregroundActive, id, refetch])
   const data = query.data
   let notice = ''
   if (!foregroundActive) notice = t('Usage updates paused')

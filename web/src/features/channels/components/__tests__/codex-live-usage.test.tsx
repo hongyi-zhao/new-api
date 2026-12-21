@@ -154,6 +154,41 @@ it('shows remaining, period and reset without manually querying or exposing the 
     screen.queryByRole('button', { name: 'Refresh' })
   ).not.toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
+  expect(
+    vi.mocked(api.get).mock.calls.filter(([path]) => path === url)
+  ).toHaveLength(1)
+})
+
+it('reuses a successful row read in newly opened details until the original deadline', async () => {
+  vi.useFakeTimers()
+  const get = vi.mocked(api.get)
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockReturnValue('visible')
+  const tree = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      <Observe />
+      {open && <Observe />}
+    </QueryClientProvider>
+  )
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  const view = render(tree(false))
+  await advance(3000)
+  view.rerender(tree(true))
+  await advance(11999)
+  expect(get).toHaveBeenCalledTimes(1)
+  await advance(1)
+  expect(get).toHaveBeenCalledTimes(2)
+  visibility.mockReturnValue('hidden')
+  fireEvent(document, new Event('visibilitychange'))
+  await advance(500)
+  visibility.mockReturnValue('visible')
+  fireEvent(document, new Event('visibilitychange'))
+  await advance(1)
+  expect(get).toHaveBeenCalledTimes(3)
 })
 
 it('starts each poll from dispatch, coalesces observers, pauses hidden/offline and resumes once', async () => {
