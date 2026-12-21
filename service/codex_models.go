@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,9 @@ type codexClientVersionCache struct {
 var latestCodexClientVersion codexClientVersionCache
 
 func GetLatestCodexClientVersion(ctx context.Context, client *http.Client) (string, error) {
+	if version := strings.TrimSpace(os.Getenv("CODEX_CLIENT_VERSION")); version != "" {
+		return version, nil
+	}
 	return latestCodexClientVersion.get(ctx, client, codexLatestReleaseURL, time.Now())
 }
 
@@ -99,6 +104,21 @@ func FetchCodexModels(
 	oauthKey *CodexOAuthKey,
 	clientVersion string,
 ) (statusCode int, models []string, err error) {
+	status, catalog, err := fetchCodexCatalog(ctx, client, baseURL, oauthKey, clientVersion)
+	for _, item := range catalog {
+		models = append(models, item.Slug)
+	}
+	return status, models, err
+}
+
+type codexModel struct {
+	Slug       string   `json:"slug"`
+	Plans      []string `json:"available_in_plans"`
+	Supported  *bool    `json:"supported_in_api"`
+	Visibility string   `json:"visibility"`
+}
+
+func fetchCodexCatalog(ctx context.Context, client *http.Client, baseURL string, oauthKey *CodexOAuthKey, clientVersion string) (statusCode int, models []codexModel, err error) {
 	if client == nil {
 		return 0, nil, fmt.Errorf("nil http client")
 	}
@@ -138,43 +158,72 @@ func FetchCodexModels(
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("ChatGPT-Account-Id", accountID)
 	req.Header.Set("User-Agent", "codex-cli/"+clientVersion)
+	req.Header.Set("originator", "codex_cli_rs")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := client.Do(req)
+	// Do not forward the account header or bearer token across a redirect.
+	direct := *client
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := direct.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, nil, nil
 	}
 
 	var result struct {
-		Models []struct {
-			Slug string `json:"slug"`
-		} `json:"models"`
+		Models []codexModel `json:"models"`
 	}
 	if err := common.Unmarshal(body, &result); err != nil {
 		return resp.StatusCode, nil, err
 	}
 
+	if result.Models == nil {
+		return resp.StatusCode, nil, fmt.Errorf("missing Codex models")
+	}
+	var usage struct {
+		Plan      string `json:"plan_type"`
+		AccountID string `json:"account_id"`
+	}
+	if slices.ContainsFunc(result.Models, func(m codexModel) bool { return m.Plans != nil }) {
+		status, body, err := FetchCodexWhamUsage(ctx, &direct, baseURL, accessToken, accountID)
+		if err != nil || status != http.StatusOK {
+			return status, nil, err
+		}
+		if common.Unmarshal(body, &usage) != nil || strings.TrimSpace(usage.Plan) == "" {
+			return status, nil, fmt.Errorf("missing Codex subscription plan")
+		}
+		if usage.AccountID != "" && usage.AccountID != accountID {
+			return http.StatusForbidden, nil, fmt.Errorf("Codex account mismatch")
+		}
+	}
 	seen := make(map[string]struct{}, len(result.Models))
-	models = make([]string, 0, len(result.Models))
 	for _, item := range result.Models {
 		slug := strings.TrimSpace(item.Slug)
 		if slug == "" {
+			return resp.StatusCode, nil, fmt.Errorf("empty Codex model slug")
+		}
+		if item.Supported != nil && !*item.Supported {
+			continue
+		}
+		if item.Plans != nil && !slices.ContainsFunc(item.Plans, func(plan string) bool {
+			return strings.EqualFold(strings.TrimSpace(plan), strings.TrimSpace(usage.Plan))
+		}) {
 			continue
 		}
 		if _, ok := seen[slug]; ok {
 			continue
 		}
 		seen[slug] = struct{}{}
-		models = append(models, slug)
+		item.Slug = slug
+		models = append(models, item)
 	}
 	return resp.StatusCode, models, nil
 }

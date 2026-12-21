@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
@@ -19,31 +21,43 @@ func FetchCodexChannelModels(channel *model.Channel) ([]string, error) {
 		return nil, fmt.Errorf("codex channel does not support multi-key model discovery")
 	}
 
-	setting := channel.GetSetting()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	baseURL, client, clientVersion, err := codexCatalogClient(ctx, channel)
+	if err != nil {
+		return nil, err
+	}
+	return fetchCodexChannelModels(ctx, channel, baseURL, client, clientVersion)
+}
+
+func codexCatalogClient(ctx context.Context, channel *model.Channel) (string, *http.Client, string, error) {
+	// GetSetting may persist repairs. Catalog refresh is strictly read-only.
+	var setting dto.ChannelSettings
+	if channel.Setting != nil && *channel.Setting != "" && common.Unmarshal([]byte(*channel.Setting), &setting) != nil {
+		return "", nil, "", fmt.Errorf("malformed Codex channel settings")
+	}
 
 	// The GitHub release lookup is not an upstream request; it always verifies
 	// certificates, whatever the channel's TLS setting says.
 	releaseClient, err := GetHttpClientWithProxy(setting.Proxy)
 	if err != nil {
-		return nil, err
+		return "", nil, "", err
 	}
 	clientVersion, err := GetLatestCodexClientVersion(ctx, releaseClient)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get Codex client version: %w", err)
+		return "", nil, "", fmt.Errorf("failed to get Codex client version: %w", err)
 	}
 
 	client, err := GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
-		return nil, err
+		return "", nil, "", err
 	}
 
 	baseURL := channel.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(constant.ChannelTypeCodex)
 	}
-	return fetchCodexChannelModels(ctx, channel, baseURL, client, clientVersion)
+	return baseURL, client, clientVersion, nil
 }
 
 func fetchCodexChannelModels(
@@ -82,7 +96,7 @@ func fetchCodexChannelModels(
 			return nil, err
 		}
 	}
-	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+	if statusCode != http.StatusOK {
 		return nil, fmt.Errorf("upstream status: %d", statusCode)
 	}
 	return models, nil

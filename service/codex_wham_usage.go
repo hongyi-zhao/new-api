@@ -47,7 +47,7 @@ func FetchCodexWhamUsage(
 	}
 	defer resp.Body.Close()
 
-	body, err = io.ReadAll(resp.Body)
+	body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}

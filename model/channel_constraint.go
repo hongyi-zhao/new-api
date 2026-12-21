@@ -15,12 +15,24 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterResponsesWebSocket,
 }
 
+// Registered once before serving. This predicate must never perform I/O:
+// the in-memory selector holds channelSyncLock during candidate filtering.
+var CodexCatalogAllows func(*Channel, string) bool
+
+func codexCatalogMatches(ch *Channel, name string) bool {
+	return ch == nil || ch.Type != constant.ChannelTypeCodex ||
+		CodexCatalogAllows == nil || CodexCatalogAllows(ch, name)
+}
+
 // ChannelSatisfiesFilters reports whether ch passes every filter.
 // On false, it returns the first violated filter in filterEvalOrder for error
 // attribution.
 func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.ChannelFilter) (bool, dto.ChannelFilterKind) {
 	if ch == nil {
 		return false, ""
+	}
+	if !codexCatalogMatches(ch, modelName) {
+		return false, "codex_catalog"
 	}
 	for _, kind := range filterEvalOrder {
 		for _, filter := range filters {
@@ -44,6 +56,17 @@ func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter
 		return ids, ""
 	}
 	kept = ids
+	if CodexCatalogAllows != nil {
+		kept = make([]int, 0, len(ids))
+		for _, id := range ids {
+			if codexCatalogMatches(channelsIDM[id], modelName) {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == 0 {
+			return kept, "codex_catalog"
+		}
+	}
 	for _, kind := range filterEvalOrder {
 		kindFilters := filtersByKind(filters, kind)
 		if len(kindFilters) == 0 {

@@ -119,7 +119,7 @@ func GetGroupsEnabledModels(groups []string) []string {
 			}
 		}
 	}
-	return models
+	return filterCodexCatalog(groups, models)
 }
 
 // GetUserGroupRatio 获取用户使用某个分组的倍率
