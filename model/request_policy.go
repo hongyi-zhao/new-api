@@ -48,8 +48,10 @@ func requestPolicyDefaultOptions() map[string]string {
 			defaults[prefix+field] = value
 		}
 	}
-	defaults["RetryTimes"] = strconv.Itoa(common.RetryTimes)
-	defaults["AutomaticRetryStatusCodes"] = operation_setting.AutomaticRetryStatusCodesToString()
+	// A relay can try two other eligible credentials before it has written
+	// anything. Async task submissions keep their previous opt-in semantics.
+	defaults["RetryTimes"] = "2"
+	defaults["AutomaticRetryStatusCodes"] = "401-403,408,429,500-599"
 	defaults["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
 	defaults["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	defaults["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)

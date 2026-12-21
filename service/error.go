@@ -88,6 +88,7 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 	newApiErr = types.InitOpenAIError(types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
 
 	responseBody, err := io.ReadAll(resp.Body)
+	defer func() { ApplyRetryAdvice(newApiErr, resp, responseBody) }()
 	if err != nil {
 		return
 	}
@@ -116,6 +117,14 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 	if common.GetJsonType(errResponse.Error) == "object" {
 		// General format error (OpenAI, Anthropic, Gemini, etc.)
 		oaiError := errResponse.TryToOpenAIError()
+		// A structured refusal can have a code or type without a message.
+		if oaiError == nil {
+			var detail types.OpenAIError
+			if common.Unmarshal(errResponse.Error, &detail) == nil && (detail.Code != nil || detail.Type != "") {
+				detail.Message = http.StatusText(resp.StatusCode)
+				oaiError = &detail
+			}
+		}
 		if oaiError != nil {
 			newApiErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
 			if showBodyWhenFail {

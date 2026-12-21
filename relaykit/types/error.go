@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 )
@@ -98,6 +99,10 @@ type NewAPIError struct {
 	errorType      ErrorType
 	errorCode      ErrorCode
 	StatusCode     int
+	// Original transport status and retry advice stay internal even if the
+	// gateway maps the client-facing status code.
+	UpstreamStatus int       `json:"-"`
+	RetryAt        time.Time `json:"-"`
 	Metadata       json.RawMessage
 }
 

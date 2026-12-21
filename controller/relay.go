@@ -199,7 +199,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	// The per-group routing cursor may reset. The per-request budget cannot.
+	budget := model.CurrentRequestPolicy().RetryTimes
+	for attempt := 0; attempt <= budget; attempt++ {
+		if attempt > 0 {
+			retryParam.IncreaseRetry()
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -207,7 +212,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
-			newAPIError = channelErr
+			if newAPIError == nil {
+				newAPIError = channelErr
+			}
 			break
 		}
 		service.AppendUsedChannel(c, channel.Id)
@@ -252,13 +259,20 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		decision := service.DecideRelayRetry(c, newAPIError, budget-attempt)
+		if c.Writer.Written() || ws != nil {
+			decision = service.PolicyDecision{Action: "stop", Reason: "response_started", Source: "system"}
+		}
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
-		if decision.Action != "retry" {
+		if decision.Action != "retry" || attempt == budget {
 			break
 		}
+		// Headers staged for an unwritten SSE attempt cannot be sent as
+		// another account's turn state.
+		c.Writer.Header().Del("X-Codex-Turn-State")
+		c.Writer.Header().Del("X-Reasoning-Included")
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -308,17 +322,18 @@ var upgrader = websocket.Upgrader{
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
-	if info.ChannelMeta == nil {
+	if info.ChannelMeta == nil && info.LastError == nil {
 		autoBan := c.GetBool("auto_ban")
 		autoBanInt := 1
 		if !autoBan {
 			autoBanInt = 0
 		}
 		channel := &model.Channel{
-			Id:      c.GetInt("channel_id"),
-			Type:    c.GetInt("channel_type"),
-			Name:    c.GetString("channel_name"),
-			AutoBan: &autoBanInt,
+			Id:          c.GetInt("channel_id"),
+			Type:        c.GetInt("channel_type"),
+			Name:        c.GetString("channel_name"),
+			ChannelInfo: model.ChannelInfo{IsMultiKey: common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)},
+			AutoBan:     &autoBanInt,
 		}
 		service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 		return channel, nil

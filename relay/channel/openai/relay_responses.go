@@ -31,8 +31,16 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if oaiError := responsesResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if oaiError := responsesResponse.GetOpenAIError(); oaiError != nil {
+		if refused := service.ResponsesRefusal(*oaiError, resp, responseBody); refused != nil {
+			if responsesResponse.Usage != nil || len(responsesResponse.Output) != 0 {
+				types.ErrOptionWithSkipRetry()(refused)
+			}
+			return nil, refused
+		}
+		if oaiError.Type != "" {
+			return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+		}
 	}
 
 	info.ObserveResponseModel(responsesResponse.Model)
@@ -75,6 +83,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
+	var refusal *types.NewAPIError
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
@@ -88,6 +97,29 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
+		if streamResponse.Type == "error" || streamResponse.Type == "response.failed" {
+			detail := types.OpenAIError{Code: streamResponse.Code, Message: streamResponse.Message}
+			empty := true
+			if response := streamResponse.Response; response != nil {
+				empty = response.Usage == nil && len(response.Output) == 0
+				if failure := response.GetOpenAIError(); failure != nil {
+					detail = *failure
+				}
+			} else if nested := ojson.Get(data, "error"); nested.Exists() {
+				_ = common.UnmarshalJsonStr(nested.Raw, &detail)
+			}
+			if failed := service.ResponsesRefusal(detail, resp, []byte(data)); failed != nil {
+				if !c.Writer.Written() && empty {
+					refusal = failed
+					sr.Stop(failed)
+					return
+				}
+				service.RecordRelayFailure(c, types.ChannelError{
+					ChannelId: c.GetInt("channel_id"), ChannelType: c.GetInt("channel_type"),
+					UsingKey: common.GetContextKeyString(c, constant.ContextKeyChannelKey),
+				}, info.OriginModelName, failed)
+			}
+		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
@@ -100,6 +132,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	})
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	if refusal != nil {
+		return nil, refusal
+	}
 	info.StreamStatus.RequireTerminal()
 	return accumulator.Finish(), nil
 }

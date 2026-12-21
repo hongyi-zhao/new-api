@@ -1055,6 +1055,104 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 	}
 }
 
+func TestRelayFailoverCodexHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body       string
+		stream     bool
+		want       []string
+		wantStatus int
+	}{
+		{"quota", 429, `{"error":{"type":"usage_limit_reached","resets_in_seconds":100}}`, false, []string{"a", "b"}, 200},
+		{"model refusal", 400, `{"error":{"code":"model_not_found"}}`, false, []string{"a", "b"}, 200},
+		{"timeout", 504, `{}`, false, []string{"a", "b"}, 200},
+		{"first event", 200, "data: " + `{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}` + "\n\n", true, []string{"a", "b"}, 200},
+		{"after output", 200, "data: " + `{"type":"response.output_text.delta","delta":"hello"}` + "\n\ndata: " + `{"type":"error","code":"server_error"}` + "\n\n", true, []string{"a"}, 200},
+		{"bad request", 422, `{"error":{"code":"invalid_request_error"}}`, false, []string{"a"}, 422},
+		{"all failed", 503, `{"error":{"code":"server_error"}}`, false, []string{"a", "b", "c"}, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			defer fixture.closeAndWait(t)
+			var calls []string
+			var mu sync.Mutex
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id := r.Header.Get("ChatGPT-Account-Id")
+				mu.Lock()
+				calls = append(calls, id)
+				mu.Unlock()
+				assert.Equal(t, "Bearer test-"+id, r.Header.Get("Authorization"))
+				assert.Equal(t, "/backend-api/codex/responses", r.URL.Path)
+				var request struct {
+					Model string `json:"model"`
+				}
+				assert.NoError(t, common.DecodeJson(r.Body, &request))
+				assert.Equal(t, "gpt-4o", request.Model)
+				w.Header().Set("Content-Type", "application/json")
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				if id == "a" || tc.name == "all failed" {
+					w.Header().Set("Retry-After", "125")
+					w.Header().Set("X-Codex-Turn-State", "first-turn")
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+					return
+				}
+				result := `{"id":"completed","status":"completed","usage":{"input_tokens":10,"output_tokens":1,"total_tokens":11}}`
+				if tc.stream {
+					result = "data: " + `{"type":"response.completed","response":` + result + "}\n\n"
+				}
+				_, _ = io.WriteString(w, result)
+			}))
+			defer upstream.Close()
+			require.NoError(t, model.DB.Delete(&model.Ability{}, "channel_id = ?", fixture.channel.Id).Error)
+			for i, id := range []string{"a", "b", "c", "d"} {
+				ch := &model.Channel{Type: constant.ChannelTypeCodex, Name: id, Group: "default", Models: "ws-billing", Status: common.ChannelStatusEnabled,
+					Key: fmt.Sprintf(`{"access_token":"test-%s","account_id":"%s"}`, id, id), BaseURL: &upstream.URL,
+					ModelMapping: fixture.channel.ModelMapping, Priority: common.GetPointer(int64(10 - i))}
+				require.NoError(t, model.DB.Create(ch).Error)
+				require.NoError(t, ch.AddAbilities(model.DB))
+			}
+			req, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"ws-billing","input":"hello","stream":%t}`, tc.stream)))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			body, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			require.NoError(t, res.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("HTTP handler did not finish")
+			}
+			assert.Equal(t, tc.wantStatus, res.StatusCode, string(body))
+			mu.Lock()
+			assert.Equal(t, tc.want, calls, string(body))
+			mu.Unlock()
+			if len(tc.want) > 1 && tc.wantStatus == 200 {
+				assert.Contains(t, string(body), "completed")
+				assert.Empty(t, res.Header.Get("X-Codex-Turn-State"))
+				assertResponsesWSAccounting(t, fixture, []int{1000})
+			}
+			if tc.wantStatus >= 400 {
+				// Failed requests refund the reservation asynchronously.
+				require.Eventually(t, func() bool {
+					var token model.Token
+					return model.DB.First(&token, fixture.token.Id).Error == nil && token.RemainQuota == 3000
+				}, 3*time.Second, 10*time.Millisecond)
+				assertResponsesWSAccounting(t, fixture, nil)
+			}
+			if tc.name == "after output" {
+				assert.Equal(t, 1, strings.Count(string(body), "hello"))
+			}
+		})
+	}
+}
+
 func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 	for _, tc := range []struct {
 		name, code            string

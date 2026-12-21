@@ -119,6 +119,16 @@ func (p *RetryParam) ResetRetryNextTry() {
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, error) {
 	filters := GetChannelConstraints(param.Ctx).Filters
 	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
+	// Once failed credentials have been removed, the best remaining tier
+	// is always priority zero, even if an affinity hit was the first attempt.
+	failover := false
+	for _, filter := range filters {
+		if filter.Kind == dto.FilterFailedRelayKey {
+			failover = true
+			affinityRetryOffset = param.GetRetry()
+			break
+		}
+	}
 
 	if param.TokenGroup == "auto" {
 		userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
@@ -131,10 +141,31 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		// startGroupIndex: 开始搜索的分组索引
 		startGroupIndex := 0
 		crossGroupRetry := common.GetContextKeyBool(param.Ctx, constant.ContextKeyTokenCrossGroupRetry)
+		if failover && !crossGroupRetry {
+			selected := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup)
+			for _, group := range autoGroups {
+				if selected == group {
+					channel, err := model.GetRandomSatisfiedChannel(group, param.ModelName, 0, filters)
+					return channel, group, err
+				}
+			}
+			return nil, param.TokenGroup, nil
+		}
 
 		if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
 			if idx, ok := lastGroupIndex.(int); ok {
 				startGroupIndex = idx
+			}
+		}
+		if failover {
+			// The distributor's legacy cursor can already point at the
+			// next group. Exhaust eligible peers in the actual group first.
+			selected := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup)
+			for i, group := range autoGroups {
+				if group == selected {
+					startGroupIndex = i
+					break
+				}
 			}
 		}
 
@@ -180,7 +211,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 			// Prepare state for next retry
 			// 为下一次重试准备状态
-			if crossGroupRetry && groupRetry >= common.RetryTimes {
+			if !failover && crossGroupRetry && groupRetry >= common.RetryTimes {
 				// Current group has exhausted all retries, prepare to switch to next group
 				// This request still uses current group, but next retry will use next group
 				// 当前分组已用完所有重试次数，准备切换到下一个分组

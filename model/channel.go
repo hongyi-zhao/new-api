@@ -15,6 +15,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	routedto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -217,8 +218,16 @@ func (channel *Channel) GetKeys() []string {
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
+	return channel.GetNextRelayKey("", nil)
+}
+
+// Management callers without a routed model retain their existing key policy.
+func (channel *Channel) GetNextRelayKey(name string, filters []routedto.ChannelFilter) (string, int, *types.NewAPIError) {
 	// If not in multi-key mode, return the original key string directly.
 	if !channel.ChannelInfo.IsMultiKey {
+		if name != "" && !channel.relayKeyAvailable(channel.Key, name, filters) {
+			return "", 0, types.NewError(errors.New("upstream unavailable"), types.ErrorCodeGetChannelFailed)
+		}
 		return channel.Key, 0, nil
 	}
 
@@ -236,6 +245,9 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 	statusList := channel.ChannelInfo.MultiKeyStatusList
 	// helper to get key status, default to enabled when missing
 	getStatus := func(idx int) int {
+		if name != "" && !channel.relayKeyAvailable(keys[idx], name, filters) {
+			return common.ChannelStatusAutoDisabled
+		}
 		if statusList == nil {
 			return common.ChannelStatusEnabled
 		}

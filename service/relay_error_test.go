@@ -192,6 +192,39 @@ func TestUpstreamAddressesMaskOnlyConfiguredAddresses(t *testing.T) {
 	}
 }
 
+func TestRelayFailoverCooldownAndEligibility(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	ch := &model.Channel{Id: 887, Type: constant.ChannelTypeOpenAI, Key: "a\nb", BaseURL: common.GetPointer("https://upstream.invalid"), ChannelInfo: model.ChannelInfo{IsMultiKey: true}}
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, ch.GetBaseURL())
+	failure := types.WithOpenAIError(types.OpenAIError{Code: "model_not_found"}, http.StatusBadRequest)
+	now := time.Now()
+	ApplyRetryAdvice(failure, &http.Response{StatusCode: 400, Header: http.Header{"Retry-After": {"120"}}}, nil)
+	require.WithinDuration(t, now.Add(120*time.Second), failure.RetryAt, time.Second)
+	RecordRelayFailure(c, types.ChannelError{ChannelId: ch.Id, UsingKey: "a"}, "chat", failure)
+	key, _, err := ch.GetNextRelayKey("chat@effort:high", nil)
+	require.Nil(t, err)
+	assert.Equal(t, "b", key)
+	key, _, err = ch.GetNextRelayKey("different", nil)
+	require.Nil(t, err)
+	assert.Equal(t, "a", key, "model denial is scoped")
+	key, _, err = ch.GetNextRelayKey("different", GetChannelConstraints(c).Filters)
+	require.Nil(t, err)
+	assert.Equal(t, "b", key, "request does not revisit failed credential")
+	failure = types.NewOpenAIError(errors.New("limited"), types.ErrorCodeBadResponseStatusCode, 429)
+	ApplyRetryAdvice(failure, &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {now.Add(time.Minute).UTC().Format(http.TimeFormat)}}}, []byte(`{"error":{"resets_in_seconds":200}}`))
+	require.WithinDuration(t, now.Add(200*time.Second), failure.RetryAt, time.Second)
+	RecordRelayFailure(c, types.ChannelError{ChannelId: ch.Id, UsingKey: "b"}, "chat", failure)
+	ok, _ := model.ChannelSatisfiesFilters(ch, "chat", nil)
+	assert.False(t, ok)
+	ch.Key = "new"
+	ok, _ = model.ChannelSatisfiesFilters(ch, "chat", nil)
+	assert.True(t, ok, "a replacement credential does not inherit a pause")
+	model.PauseRelayKey(model.RelayCredential(ch.Id, ch.GetBaseURL(), ch.Key), "", now.Add(-time.Second))
+	ok, _ = model.ChannelSatisfiesFilters(ch, "chat", nil)
+	assert.True(t, ok, "expired cooldowns are ignored")
+}
+
 func TestDecideRelayRetryReasons(t *testing.T) {
 	upstream := func(status int) *types.NewAPIError {
 		return types.NewOpenAIError(errors.New("upstream"), types.ErrorCodeBadResponseStatusCode, status)
@@ -209,7 +242,7 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 		{name: "always skipped status", err: upstream(http.StatusGatewayTimeout), retries: 1, want: PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}},
 		{name: "success status never retries", err: upstream(http.StatusOK), retries: 1, want: PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}},
 		{name: "skip retry error", err: types.NewErrorWithStatusCode(errors.New("local"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry()), retries: 1, want: PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}},
-		{name: "channel error retries without budget", err: types.NewError(errors.New("no key"), types.ErrorCodeChannelNoAvailableKey), retries: 0, want: PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}},
+		{name: "channel error respects budget", err: types.NewError(errors.New("no key"), types.ErrorCodeChannelNoAvailableKey), retries: 0, want: PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}},
 		{name: "single attempt pin", err: upstream(http.StatusTooManyRequests), retries: 1, setup: func(c *gin.Context) {
 			GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 1, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
 		}, want: PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}},
@@ -300,8 +333,8 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 		{name: "upstream keyword in an adaptor-parsed body", err: types.NewError(errors.New("Your credit balance is too low"), types.ErrorCodeBadResponseBody), source: "upstream", wantDisable: true, wantRetry: false},
 		{name: "channel key error", err: types.NewError(errors.New("invalid auth"), types.ErrorCodeChannelInvalidKey), source: "channel", wantDisable: true, wantRetry: true},
 		{name: "channel model mapping error", err: types.NewError(errors.New("bad mapping"), types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry()), source: "channel", wantDisable: true, wantRetry: true},
-		{name: "local 401 from request conversion", err: types.NewErrorWithStatusCode(errors.New("bad image"), types.ErrorCodeConvertRequestFailed, http.StatusUnauthorized), source: "local", wantDisable: false, wantRetry: true},
-		{name: "local error carrying a disable keyword from client input", err: types.NewError(errors.New("fetch https://x.invalid/Permission denied failed"), types.ErrorCodeConvertRequestFailed), source: "local", wantDisable: false, wantRetry: true},
+		{name: "local 401 from request conversion", err: types.NewErrorWithStatusCode(errors.New("bad image"), types.ErrorCodeConvertRequestFailed, http.StatusUnauthorized), source: "local", wantDisable: false, wantRetry: false},
+		{name: "local error carrying a disable keyword from client input", err: types.NewError(errors.New("fetch https://x.invalid/Permission denied failed"), types.ErrorCodeConvertRequestFailed), source: "local", wantDisable: false, wantRetry: false},
 		{name: "override condition type mismatch", err: types.NewErrorWithStatusCode(errors.New("comparison failed for path temperature"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry()), source: "local", wantDisable: false, wantRetry: false},
 		{name: "local wrapper around an upstream key error", err: types.NewErrorWithStatusCode(upstreamKeyErr, types.ErrorCodeInvalidRequest, http.StatusUnauthorized), source: "upstream", wantDisable: true, wantRetry: true},
 	} {

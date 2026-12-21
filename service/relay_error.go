@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -21,6 +22,9 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
 	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return PolicyDecision{Action: "stop", Reason: "request_cancelled", Source: "system"}
+	}
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		source := RequestPolicy(c).SessionModeSource
 		if source == "" {
@@ -31,26 +35,31 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
+	if retryTimes <= 0 {
+		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
+	}
 	if types.IsChannelError(err) {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
 	}
 	if types.IsSkipRetryError(err) {
 		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
 	}
-	if retryTimes <= 0 {
-		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
-	}
 	code := err.StatusCode
-	if code >= 200 && code < 300 {
+	if code >= 200 && code < 300 || RelayErrorSource(err) == "local" {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
-	if code < 100 || code > 599 {
-		return PolicyDecision{Action: "retry", Reason: "unrecognized_status", Source: "system"}
-	}
-	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
+	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) ||
+		(err.UpstreamStatus == 0 && operation_setting.IsAlwaysSkipRetryStatusCode(code)) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
-	if operation_setting.ShouldRetryByStatusCode(code) {
+	if upstreamCodeIsModelDenial(err) {
+		return PolicyDecision{Action: "retry", Reason: "model_not_served", Source: "upstream"}
+	}
+	status := upstreamFailureStatus(err)
+	if (status == 401 || status == 402 || status == 403 || status == 408 || status == 429 || status >= 500 && status <= 599) &&
+		slices.ContainsFunc(model.CurrentRequestPolicy().RetryCodes, func(r operation_setting.StatusCodeRange) bool {
+			return status >= r.Start && status <= r.End
+		}) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
 	}
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}
@@ -64,8 +73,8 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	if err == nil {
 		return
 	}
-	if channelError.ChannelType == constant.ChannelTypeCodex && relayInfo != nil {
-		liveCodex.reject(channelError.ChannelId, channelError.UsingKey, relayInfo.OriginModelName, err.StatusCode, string(err.GetErrorCode()))
+	if relayInfo != nil {
+		RecordRelayFailure(c, channelError, relayInfo.OriginModelName, err)
 	}
 	upstreamURLs := common.UpstreamAddresses(c)
 	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))

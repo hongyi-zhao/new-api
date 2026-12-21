@@ -34,6 +34,9 @@ func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.Channe
 	if !codexCatalogMatches(ch, modelName) {
 		return false, "codex_catalog"
 	}
+	if !ch.hasRelayKey(modelName, filters) {
+		return false, "upstream_unavailable"
+	}
 	for _, kind := range filterEvalOrder {
 		for _, filter := range filters {
 			if filter.Kind != kind {
@@ -55,17 +58,15 @@ func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter
 	if len(ids) == 0 {
 		return ids, ""
 	}
-	kept = ids
-	if CodexCatalogAllows != nil {
-		kept = make([]int, 0, len(ids))
-		for _, id := range ids {
-			if codexCatalogMatches(channelsIDM[id], modelName) {
-				kept = append(kept, id)
-			}
+	kept = make([]int, 0, len(ids))
+	for _, id := range ids {
+		ch := channelsIDM[id]
+		if ch == nil || (codexCatalogMatches(ch, modelName) && ch.hasRelayKey(modelName, filters)) {
+			kept = append(kept, id)
 		}
-		if len(kept) == 0 {
-			return kept, "codex_catalog"
-		}
+	}
+	if len(kept) == 0 {
+		return kept, "upstream_unavailable"
 	}
 	for _, kind := range filterEvalOrder {
 		kindFilters := filtersByKind(filters, kind)
