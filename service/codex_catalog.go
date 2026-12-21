@@ -133,7 +133,7 @@ func (catalog *codexCatalog) reject(id int, key, name string, status int, code s
 		return
 	}
 	switch code {
-	case "model_not_found", "model_not_supported", "unsupported_model", "model_access_denied":
+	case "model_not_found", "model_not_supported", "unsupported_model", "model_access_denied", "model_not_available":
 	default:
 		return
 	}
@@ -170,7 +170,7 @@ func readCodexCatalog(ch *model.Channel) (int, []codexModel, error) {
 		return 0, nil, err
 	}
 	// Existing credential refresh owns any OAuth renewal. Discovery is read-only.
-	return fetchCodexCatalog(ctx, client, baseURL, key, version)
+	return fetchCodexCatalog(ctx, client, baseURL, key, version, ch)
 }
 
 func (catalog *codexCatalog) refresh(changedOnly bool) error {

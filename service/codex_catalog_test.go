@@ -25,6 +25,7 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
 	t.Setenv("CODEX_CLIENT_VERSION", "0.179.0")
 	var downgrade atomic.Bool
+	var drained atomic.Bool
 	var rejected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("ChatGPT-Account-Id")
@@ -53,7 +54,11 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 			if id == "beta" && !downgrade.Load() {
 				plan = "prolite"
 			}
-			fmt.Fprintf(w, `{"plan_type":%q,"account_id":%q}`, plan, id)
+			used := 3
+			if id == "alpha" && drained.Load() {
+				used = 100
+			}
+			fmt.Fprintf(w, `{"plan_type":%q,"account_id":%q,"rate_limit":{"primary_window":{"used_percent":1},"secondary_window":{"used_percent":%d,"reset_after_seconds":3600}}}`, plan, id, used)
 		default:
 			rejected.Add(1)
 			w.WriteHeader(404)
@@ -111,6 +116,22 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 		req.NotNil(ch)
 		req.Equal(100, ch.Id)
 	}
+	drained.Store(true)
+	req.NoError(liveCodex.refresh(false))
+	ObserveCodexQuota(accounts[0], []byte(`{"rate_limit":{"primary_window":{"used_percent":1}}}`))
+	for _, cached := range []bool{true, false} {
+		common.MemoryCacheEnabled = cached
+		ch, err := model.GetRandomSatisfiedChannel("default", "common", 0, nil)
+		req.NoError(err)
+		req.NotNil(ch)
+		req.Equal(101, ch.Id)
+	}
+	ObserveCodexQuota(accounts[0], []byte(`{"rate_limit":{"allowed":true}}`))
+	ch, err := model.GetRandomSatisfiedChannel("default", "common", 0, nil)
+	req.NoError(err)
+	req.NotNil(ch)
+	req.Equal(100, ch.Id)
+	drained.Store(false)
 	req.ElementsMatch([]string{"common", "premium", "alias", "gpt-image-independent"}, GetGroupsEnabledModels([]string{"default"}))
 	downgrade.Store(true)
 	req.NoError(liveCodex.refresh(false))

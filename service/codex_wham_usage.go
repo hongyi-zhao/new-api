@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 )
@@ -24,6 +25,47 @@ type CodexUsageSnapshot struct {
 }
 
 var codexUsageReads singleflight.Group
+
+// Only the verified account's general rate limit applies to every model.
+// Omitted/partial data, add-on buckets and reset credits are not proof of
+// available capacity. Use the later reset when both windows are exhausted.
+func ObserveCodexQuota(channel *model.Channel, body []byte) {
+	type window struct {
+		Used       *float64 `json:"used_percent"`
+		ResetAt    int64    `json:"reset_at"`
+		ResetAfter int64    `json:"reset_after_seconds"`
+	}
+	var usage struct {
+		Limit struct {
+			Allowed   *bool  `json:"allowed"`
+			Reached   *bool  `json:"limit_reached"`
+			Primary   window `json:"primary_window"`
+			Secondary window `json:"secondary_window"`
+		} `json:"rate_limit"`
+	}
+	if common.Unmarshal(body, &usage) != nil {
+		return
+	}
+	limit := usage.Limit
+	now := time.Now()
+	var until time.Time
+	blocked := limit.Allowed != nil && !*limit.Allowed || limit.Reached != nil && *limit.Reached
+	for _, w := range []window{limit.Primary, limit.Secondary} {
+		if w.Used != nil && *w.Used >= 100 {
+			blocked = true
+			if reset := retryDeadline(now, w.ResetAfter, w.ResetAt); reset.After(until) {
+				until = reset
+			}
+		}
+	}
+	if blocked && until.IsZero() {
+		until = now.Add(time.Minute)
+	}
+	if blocked || limit.Allowed != nil || limit.Reached != nil ||
+		(limit.Primary.Used != nil && limit.Secondary.Used != nil) {
+		model.ObserveRelayQuota(channel, until)
+	}
+}
 
 func FetchCodexWhamUsage(
 	ctx context.Context,

@@ -93,6 +93,7 @@ func GetCodexChannelUsage(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "reason": "credentials"})
 		return
 	}
+	service.ObserveCodexQuota(ch, usage.Body)
 	data := gin.H{}
 	for _, field := range []string{"rate_limit", "additional_rate_limits", "rate_limit_reset_credits", "credits", "spend_control", "email", "user_id", "plan_type"} {
 		if value, ok := payload[field]; ok {

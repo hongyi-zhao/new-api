@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 const (
@@ -104,7 +105,7 @@ func FetchCodexModels(
 	oauthKey *CodexOAuthKey,
 	clientVersion string,
 ) (statusCode int, models []string, err error) {
-	status, catalog, err := fetchCodexCatalog(ctx, client, baseURL, oauthKey, clientVersion)
+	status, catalog, err := fetchCodexCatalog(ctx, client, baseURL, oauthKey, clientVersion, nil)
 	for _, item := range catalog {
 		models = append(models, item.Slug)
 	}
@@ -118,7 +119,7 @@ type codexModel struct {
 	Visibility string   `json:"visibility"`
 }
 
-func fetchCodexCatalog(ctx context.Context, client *http.Client, baseURL string, oauthKey *CodexOAuthKey, clientVersion string) (statusCode int, models []codexModel, err error) {
+func fetchCodexCatalog(ctx context.Context, client *http.Client, baseURL string, oauthKey *CodexOAuthKey, clientVersion string, channel *model.Channel) (statusCode int, models []codexModel, err error) {
 	if client == nil {
 		return 0, nil, fmt.Errorf("nil http client")
 	}
@@ -192,16 +193,22 @@ func fetchCodexCatalog(ctx context.Context, client *http.Client, baseURL string,
 		Plan      string `json:"plan_type"`
 		AccountID string `json:"account_id"`
 	}
-	if slices.ContainsFunc(result.Models, func(m codexModel) bool { return m.Plans != nil }) {
+	needsPlan := slices.ContainsFunc(result.Models, func(m codexModel) bool { return m.Plans != nil })
+	if needsPlan || channel != nil {
 		status, body, err := FetchCodexWhamUsage(ctx, &direct, baseURL, accessToken, accountID)
-		if err != nil || status != http.StatusOK {
+		valid := err == nil && status == http.StatusOK
+		if !valid && (needsPlan || status == http.StatusUnauthorized || status == http.StatusForbidden) {
 			return status, nil, err
 		}
-		if common.Unmarshal(body, &usage) != nil || strings.TrimSpace(usage.Plan) == "" {
+		valid = valid && common.Unmarshal(body, &usage) == nil
+		if needsPlan && (!valid || strings.TrimSpace(usage.Plan) == "") {
 			return status, nil, fmt.Errorf("missing Codex subscription plan")
 		}
 		if usage.AccountID != "" && usage.AccountID != accountID {
 			return http.StatusForbidden, nil, fmt.Errorf("Codex account mismatch")
+		}
+		if channel != nil && valid {
+			ObserveCodexQuota(channel, body)
 		}
 	}
 	seen := make(map[string]struct{}, len(result.Models))
