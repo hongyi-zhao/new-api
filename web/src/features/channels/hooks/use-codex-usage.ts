@@ -31,6 +31,7 @@ type UsageState = {
   last?: CodexUsageResponse
   status?: number
   reason?: string
+  cooldown?: boolean
   failures: number
   nextAt: number
 }
@@ -50,9 +51,21 @@ function subscribe(notify: () => void) {
   }
 }
 
-async function read(id: number, previous?: UsageState): Promise<UsageState> {
+async function read(
+  id: number,
+  previous?: UsageState,
+  manual = false
+): Promise<UsageState> {
   const start = Date.now()
-  if (previous?.failures && previous.nextAt > start) return previous
+  // An explicit check may skip a transient failure's local backoff. Never
+  // bypass an upstream deadline or the account's authentication cooldown.
+  if (
+    previous?.failures &&
+    previous.nextAt > start &&
+    (!manual || previous.cooldown)
+  ) {
+    return previous
+  }
   let response: CodexUsageResponse
   try {
     response = await getCodexUsage(id)
@@ -84,6 +97,11 @@ async function read(id: number, previous?: UsageState): Promise<UsageState> {
     last: credentials ? undefined : previous?.last,
     status,
     reason: response.reason,
+    cooldown:
+      credentials ||
+      status === 429 ||
+      retry > 0 ||
+      response.reason === 'multi_key',
     failures,
     nextAt: Math.max(start + delay, Date.now() + retry),
   }
@@ -93,12 +111,17 @@ async function read(id: number, previous?: UsageState): Promise<UsageState> {
 // starts at request dispatch, so a slow response does not add another 15 s.
 export function useCodexUsage(id?: number) {
   const foregroundActive = useSyncExternalStore(subscribe, foreground)
+  const manual = useRef<number | undefined>(undefined)
   const { t } = useTranslation()
   const query = useQuery({
     queryKey: [...key, id],
     enabled: Boolean(id) && foregroundActive,
     queryFn: ({ client, queryKey }) =>
-      read(id ?? 0, client.getQueryData<UsageState>(queryKey)),
+      read(
+        id ?? 0,
+        client.getQueryData<UsageState>(queryKey),
+        manual.current === id
+      ),
     retry: false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
@@ -143,12 +166,23 @@ export function useCodexUsage(id?: number) {
     last: data?.last,
     notice,
     nextAt: data?.nextAt,
+    retryAt: foregroundActive && data?.cooldown ? data.nextAt : undefined,
     loading: query.isFetching,
+    canRefresh:
+      Boolean(id) && foregroundActive && !query.isFetching && !data?.cooldown,
     refresh: async () => {
-      await query.refetch({ cancelRefetch: false })
+      if (!id || !foreground() || data?.cooldown) return
+      manual.current = id
+      try {
+        await refetch({ cancelRefetch: false })
+      } finally {
+        manual.current = undefined
+      }
     },
   }
 }
+
+export type CodexUsage = ReturnType<typeof useCodexUsage>
 
 export function refreshCodexUsage(client: QueryClient) {
   return client.refetchQueries(

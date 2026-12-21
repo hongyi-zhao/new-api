@@ -85,8 +85,8 @@ import {
   getCodexResetCredits,
   resetCodexUsage,
   type CodexResetCreditsResponse,
-  type CodexUsageResponse,
 } from '../../api'
+import type { CodexUsage } from '../../hooks/use-codex-usage'
 import {
   remainingPercent,
   usageWindows,
@@ -95,6 +95,7 @@ import {
   type CodexRateLimit,
   type RateLimitSource,
 } from '../../lib/codex-usage'
+import { CodexUsageCheck } from '../codex-usage-check'
 
 type CodexAdditionalRateLimit = {
   limit_name?: string
@@ -149,10 +150,7 @@ type CodexUsageDialogProps = {
   channelId?: number
   channelDisplayName?: string
   channelDisplayId?: string
-  response: CodexUsageResponse | null
-  notice?: string
-  onRefresh?: () => void | Promise<void>
-  isRefreshing?: boolean
+  live: CodexUsage
 }
 
 function formatUnixSeconds(unixSeconds: unknown): string {
@@ -826,12 +824,10 @@ export function CodexUsageDialog({
   channelId,
   channelDisplayName,
   channelDisplayId,
-  response,
-  onRefresh,
-  isRefreshing,
-  notice,
+  live,
 }: CodexUsageDialogProps) {
   const { t } = useTranslation()
+  const { last: response, notice } = live
   const [showResetCredits, setShowResetCredits] = useState(false)
   const [resetCreditsResponse, setResetCreditsResponse] =
     useState<CodexResetCreditsResponse | null>(null)
@@ -962,7 +958,7 @@ export function CodexUsageDialog({
           : t('Reset completed. Latest usage has been refreshed.')
       )
       setResetConfirmOpen(false)
-      await Promise.resolve(onRefresh?.())
+      await live.refresh()
       await loadResetCredits(true)
     } catch (error) {
       setResetActionError(
@@ -1006,11 +1002,8 @@ export function CodexUsageDialog({
               {t('Codex Account Status')}
             </CardTitle>
             <CardDescription className='text-xs tabular-nums'>
-              {t('Last updated:')} {formatTimestampToDate(response?.checked_at)}
-              {isRefreshing && ' …'}
-              {!notice && (
-                <> · {t('Automatic usage updates every 15 seconds')}</>
-              )}
+              <CodexUsageCheck live={live} fullDate disabled={isResetting} />
+              {!notice && t('Automatic usage updates every 15 seconds')}
             </CardDescription>
           </CardHeader>
           <CardContent className='p-4 pt-0'>

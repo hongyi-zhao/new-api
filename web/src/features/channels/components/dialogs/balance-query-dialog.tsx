@@ -35,8 +35,9 @@ import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { updateChannelBalance } from '../../api'
+import { CHANNEL_STATUS } from '../../constants'
 import { useCodexUsage } from '../../hooks/use-codex-usage'
-import { channelsQueryKeys } from '../../lib'
+import { channelsQueryKeys, isMultiKeyChannel } from '../../lib'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
@@ -61,7 +62,15 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
     props.initialRawResponse ?? null
   )
   const isCodex = currentRow?.type === 57
-  const live = useCodexUsage(isCodex && props.open ? currentRow.id : undefined)
+  let blocked = ''
+  if (isCodex && currentRow.status === CHANNEL_STATUS.MANUAL_DISABLED) {
+    blocked = t('Disabled')
+  } else if (isCodex && isMultiKeyChannel(currentRow)) {
+    blocked = t('One account per channel required')
+  }
+  const live = useCodexUsage(
+    isCodex && !blocked && props.open ? currentRow.id : undefined
+  )
 
   if (!currentRow) return null
 
@@ -133,10 +142,7 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
         channelName={currentRow.name}
         channelId={currentRow.id}
         key={currentRow.id}
-        response={live.last ?? null}
-        notice={live.notice}
-        onRefresh={live.refresh}
-        isRefreshing={live.loading}
+        live={blocked ? { ...live, notice: blocked } : live}
       />
     )
   }

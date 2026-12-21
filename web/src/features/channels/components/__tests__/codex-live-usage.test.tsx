@@ -24,7 +24,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -53,6 +55,7 @@ const channel = channelSchema.parse({
   balance_updated_time: 0,
 })
 const url = '/api/channel/31/codex/usage'
+const otherUrl = '/api/channel/32/codex/usage'
 const response = {
   success: true,
   upstream_status: 200,
@@ -99,7 +102,7 @@ beforeEach(() => {
     if (path === '/api/task_plugin_options') {
       return { data: { success: true, data: [] } }
     }
-    if (path !== url) throw new Error('Unexpected path')
+    if (path !== url && path !== otherUrl) throw new Error('Unexpected path')
     return { data: response }
   })
 })
@@ -157,6 +160,129 @@ it('shows remaining, period and reset without manually querying or exposing the 
   expect(
     vi.mocked(api.get).mock.calls.filter(([path]) => path === url)
   ).toHaveLength(1)
+  const later = response.checked_at + 10
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { ...response, checked_at: later },
+  })
+  const check = within(dialog).getByRole('button', { name: 'Check now' })
+  check.focus()
+  await userEvent.setup().keyboard('{Enter}')
+  await waitFor(() =>
+    expect(dialog).toHaveTextContent(formatTimestampToDate(later))
+  )
+  expect(
+    vi.mocked(api.get).mock.calls.filter(([path]) => path === url)
+  ).toHaveLength(2)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('checks only the selected account, joins pending reads and starts a new 15s interval at the click', async () => {
+  vi.useFakeTimers()
+  const get = vi.mocked(api.get)
+  const post = vi.spyOn(api, 'post')
+  const count = (target = url) =>
+    get.mock.calls.filter(([path]) => path === target).length
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <BalanceCell channel={channel} />
+        <BalanceCell channel={{ ...channel, id: 32 }} />
+        <Observe />
+        <Dialog />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await advance(3000)
+  const [check, other] = screen.getAllByRole('button', { name: 'Check now' })
+  expect(count()).toBe(1)
+  expect(count(otherUrl)).toBe(1)
+  let finish: () => void = () => {}
+  get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: response })
+      })
+  )
+  fireEvent.click(check)
+  fireEvent.click(check)
+  await advance(2000)
+  expect(check).toBeDisabled()
+  expect(check).toHaveAttribute('aria-busy', 'true')
+  expect(other).toBeEnabled()
+  expect(count(otherUrl)).toBe(1)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(count()).toBe(2)
+  finish()
+  await advance(12999)
+  expect(check).toBeEnabled()
+  expect(count(otherUrl)).toBe(2)
+  expect(count()).toBe(2)
+  await advance(1)
+  expect(count()).toBe(3)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('allows an immediate retry after a transient failure but respects Retry-After and offline state', async () => {
+  const get = vi.mocked(api.get)
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <BalanceCell channel={channel} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByText('56.25%')
+  const check = screen.getByRole('button', { name: 'Check now' })
+  online.mockReturnValue(false)
+  fireEvent(window, new Event('offline'))
+  expect(check).toBeDisabled()
+  online.mockReturnValue(true)
+  fireEvent(window, new Event('online'))
+  await waitFor(() => expect(check).toBeEnabled())
+  get.mockResolvedValueOnce({ data: { success: false, upstream_status: 503 } })
+  fireEvent.click(check)
+  await screen.findByText('Usage unavailable, retrying')
+  expect(check).toBeEnabled()
+  get.mockResolvedValueOnce({
+    data: { success: false, upstream_status: 429, retry_after: 70 },
+  })
+  fireEvent.click(check)
+  await screen.findByText('Rate limited, retrying later')
+  expect(check).toBeDisabled()
+  expect(screen.getByText(/Next check/)).toBeInTheDocument()
+  expect(screen.getByText('56.25%')).toBeInTheDocument()
+  fireEvent.click(check)
+  expect(get.mock.calls.filter(([path]) => path === url)).toHaveLength(4)
+})
+
+it('offers no read action on manually disabled or multi-key channels', () => {
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <BalanceCell channel={{ ...channel, status: 2 }} />
+        <BalanceCell
+          channel={channelSchema.parse({
+            ...channel,
+            channel_info: { is_multi_key: true },
+          })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Check now' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByText(/One account per channel required/)
+  ).toBeInTheDocument()
+  expect(vi.mocked(api.get).mock.calls.some(([path]) => path === url)).toBe(
+    false
+  )
 })
 
 it('reuses a successful row read in newly opened details until the original deadline', async () => {

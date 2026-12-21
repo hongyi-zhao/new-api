@@ -38,6 +38,7 @@ import {
 } from '../lib/codex-usage'
 import type { Channel } from '../types'
 import { useChannels } from './channels-provider'
+import { CodexUsageCheck } from './codex-usage-check'
 
 export function CodexUsageCell(props: {
   channel: Channel
@@ -70,86 +71,83 @@ export function CodexUsageCell(props: {
   const constrained = limit?.allowed === false || limit?.limit_reached === true
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant='ghost'
-            size='sm'
-            className='-ml-1 flex h-auto max-w-full flex-col items-start gap-0.5 px-1 py-1 text-left text-xs whitespace-normal tabular-nums'
-            aria-label={t('Codex Account & Usage')}
-            aria-haspopup='dialog'
-            onClick={() => {
-              setCurrentRow(props.channel)
-              setOpen('balance-query')
-            }}
-          />
-        }
-      >
-        <span className='flex flex-wrap items-center gap-1'>
-          {t('Used:')} {props.used}
-          {constrained && (
-            <StatusBadge
-              label={t('Limited')}
-              variant='danger'
+    <div className='flex min-w-0 flex-col items-start'>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant='ghost'
               size='sm'
-              copyable={false}
+              className='-ml-1 flex h-auto max-w-full flex-col items-start gap-0.5 px-1 py-1 text-left text-xs whitespace-normal tabular-nums'
+              aria-label={t('Codex Account & Usage')}
+              aria-haspopup='dialog'
+              onClick={() => {
+                setCurrentRow(props.channel)
+                setOpen('balance-query')
+              }}
             />
-          )}
-        </span>
-        {windows.map((w) => {
-          const percent = remainingPercent(w)
-          const period = windowPeriod(w, t, locale)
-          const value =
-            percent === null ? '–' : `${formatNumber(percent, locale)}%`
-          return (
-            <span
-              key={w.slot}
-              className='flex flex-wrap items-center gap-x-1.5'
-            >
-              <span>
-                {period} {t('Remaining')} <strong>{value}</strong>
-              </span>
-              {w.reset_at && (
-                <span className='text-muted-foreground text-[11px]'>
-                  {t('Reset at:')}{' '}
-                  {formatTimestampToDate(w.reset_at).slice(5, 16)}
-                </span>
-              )}
-            </span>
-          )
-        })}
-        {live.notice && <span className='text-warning'>{live.notice}</span>}
-        {live.last && (
-          <span className='text-muted-foreground'>
-            {t('Last updated')} {checked.slice(-8)}
-            {live.loading ? ' …' : ''}
+          }
+        >
+          <span className='flex flex-wrap items-center gap-1'>
+            {t('Used:')} {props.used}
+            {constrained && (
+              <StatusBadge
+                label={t('Limited')}
+                variant='danger'
+                size='sm'
+                copyable={false}
+              />
+            )}
           </span>
-        )}
-        {!live.last && !live.notice && <span>{t('Loading...')}</span>}
-      </TooltipTrigger>
-      <TooltipContent className='flex-col items-start'>
-        <p>
-          {t('Used:')} {props.usedFull}
-        </p>
-        {windows.map((w) => (
-          <p key={w.slot}>
-            {windowPeriod(w, t, locale)} {t('Reset at:')}{' '}
-            {formatTimestampToDate(w.reset_at)}
-          </p>
-        ))}
-        <p>
-          {t('Last updated:')} {checked}
-        </p>
-        <p>{live.notice || t('Automatic usage updates every 15 seconds')}</p>
-        {live.nextAt && !live.loading && (
+          {windows.map((w) => {
+            const percent = remainingPercent(w)
+            const period = windowPeriod(w, t, locale)
+            const value =
+              percent === null ? '–' : `${formatNumber(percent, locale)}%`
+            return (
+              <span
+                key={w.slot}
+                className='flex flex-wrap items-center gap-x-1.5'
+              >
+                <span>
+                  {period} {t('Remaining')} <strong>{value}</strong>
+                </span>
+                {w.reset_at && (
+                  <span className='text-muted-foreground text-[11px]'>
+                    {t('Reset at:')}{' '}
+                    {formatTimestampToDate(w.reset_at).slice(5, 16)}
+                  </span>
+                )}
+              </span>
+            )
+          })}
+          {live.notice && <span className='text-warning'>{live.notice}</span>}
+          {!live.last && !live.notice && <span>{t('Loading...')}</span>}
+        </TooltipTrigger>
+        <TooltipContent className='flex-col items-start'>
           <p>
-            {t('Next check')}{' '}
-            {formatTimestampToDate(live.nextAt, 'milliseconds').slice(-8)}
+            {t('Used:')} {props.usedFull}
           </p>
-        )}
-        <p>{t('Click to view Codex usage')}</p>
-      </TooltipContent>
-    </Tooltip>
+          {windows.map((w) => (
+            <p key={w.slot}>
+              {windowPeriod(w, t, locale)} {t('Reset at:')}{' '}
+              {formatTimestampToDate(w.reset_at)}
+            </p>
+          ))}
+          <p>
+            {t('Last updated:')} {checked}
+          </p>
+          <p>{live.notice || t('Automatic usage updates every 15 seconds')}</p>
+          {live.nextAt && !live.loading && (
+            <p>
+              {t('Next check')}{' '}
+              {formatTimestampToDate(live.nextAt, 'milliseconds').slice(-8)}
+            </p>
+          )}
+          <p>{t('Click to view Codex usage')}</p>
+        </TooltipContent>
+      </Tooltip>
+      <CodexUsageCheck live={live} />
+    </div>
   )
 }
