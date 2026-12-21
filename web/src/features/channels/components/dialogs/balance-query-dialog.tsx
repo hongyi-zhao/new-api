@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, DollarSign } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -33,17 +33,14 @@ import { IconBadge } from '@/components/ui/icon-badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { createServerError } from '@/lib/server-error-message'
 
-import { getCodexUsage, updateChannelBalance } from '../../api'
+import { updateChannelBalance } from '../../api'
+import { useCodexUsage } from '../../hooks/use-codex-usage'
 import { channelsQueryKeys } from '../../lib'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
-import {
-  CodexUsageDialog,
-  type CodexUsageDialogData,
-} from './codex-usage-dialog'
+import { CodexUsageDialog } from './codex-usage-dialog'
 
 type BalanceQueryDialogProps = {
   initialRawResponse?: string
@@ -63,34 +60,8 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   const [rawResponse, setRawResponse] = useState<string | null>(
     props.initialRawResponse ?? null
   )
-  const [codexUsageResponse, setCodexUsageResponse] =
-    useState<CodexUsageDialogData | null>(null)
-
   const isCodex = currentRow?.type === 57
-
-  const handleQueryCodexUsage = async () => {
-    const row = currentRow
-    if (!row) return
-    setIsQuerying(true)
-    try {
-      const res = await getCodexUsage(row.id)
-      if (!res.success) {
-        throw createServerError(res, t('Failed to fetch usage'))
-      }
-      setCodexUsageResponse(res)
-    } catch (error: unknown) {
-      handleServerError(error, t('Failed to fetch usage'))
-    } finally {
-      setIsQuerying(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!isCodex) return
-    if (!props.open) return
-    handleQueryCodexUsage()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open, isCodex])
+  const live = useCodexUsage(isCodex && props.open ? currentRow.id : undefined)
 
   if (!currentRow) return null
 
@@ -135,7 +106,6 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
     setBalance(null)
     setBalanceUpdatedTime(null)
     setRawResponse(null)
-    setCodexUsageResponse(null)
     props.onOpenChange(false)
   }
 
@@ -162,9 +132,11 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
         }}
         channelName={currentRow.name}
         channelId={currentRow.id}
-        response={codexUsageResponse}
-        onRefresh={handleQueryCodexUsage}
-        isRefreshing={isQuerying}
+        key={currentRow.id}
+        response={live.last ?? null}
+        notice={live.notice}
+        onRefresh={live.refresh}
+        isRefreshing={live.loading}
       />
     )
   }

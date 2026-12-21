@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Upstream temporarily unavailable": "Dịch vụ nguồn tạm thời không khả dụng",
+    "Automatic usage updates every 15 seconds": "Tự động cập nhật hạn mức mỗi 15 giây",
+    "Usage updates paused": "Đã tạm dừng cập nhật hạn mức",
+    "Check Codex credentials": "Kiểm tra thông tin đăng nhập Codex",
+    "Codex access denied": "Không có quyền truy cập Codex",
+    "Rate limited, retrying later": "Đã đạt giới hạn, sẽ thử lại sau",
+    "Check channel settings": "Kiểm tra cài đặt kênh",
+    "One account per channel required": "Mỗi kênh chỉ hỗ trợ một tài khoản",
+    "Usage unavailable, retrying": "Không lấy được hạn mức, đang thử lại",
+    "Next check": "Lần kiểm tra sau",
+    "Window": "Khoảng thời gian",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Upstream temporarily unavailable": "Upstream temporarily unavailable",
+    "Automatic usage updates every 15 seconds": "Automatic usage updates every 15 seconds",
+    "Usage updates paused": "Usage updates paused",
+    "Check Codex credentials": "Check Codex credentials",
+    "Codex access denied": "Codex access denied",
+    "Rate limited, retrying later": "Rate limited, retrying later",
+    "Check channel settings": "Check channel settings",
+    "One account per channel required": "One account per channel required",
+    "Usage unavailable, retrying": "Usage unavailable, retrying",
+    "Next check": "Next check",
+    "Window": "Window",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

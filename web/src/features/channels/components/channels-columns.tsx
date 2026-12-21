@@ -54,13 +54,10 @@ import {
 } from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import {
-  createServerError,
-  translateServerText,
-} from '@/lib/server-error-message'
+import { translateServerText } from '@/lib/server-error-message'
 import { truncateText } from '@/lib/utils'
 
-import { getCodexUsage, updateChannelBalance } from '../api'
+import { updateChannelBalance } from '../api'
 import {
   CHANNEL_STATUS_CONFIG,
   CHANNEL_TYPE_TASK_PLUGIN,
@@ -93,19 +90,17 @@ import {
   formatChannelBalanceSummary,
   getChannelBalanceUsedPercent,
 } from '../lib/channel-balance'
+import { codexStatusReason } from '../lib/codex-usage'
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelBalanceDetails } from './channel-balance-details'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { TaskPluginChannelBadge } from './channel-type-badge'
 import { useChannels } from './channels-provider'
+import { CodexUsageCell } from './codex-usage-cell'
 import { DataTableRowActions } from './data-table-row-actions'
 import { DataTableTagRowActions } from './data-table-tag-row-actions'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
-import {
-  CodexUsageDialog,
-  type CodexUsageDialogData,
-} from './dialogs/codex-usage-dialog'
 import { NumericSpinnerInput } from './numeric-spinner-input'
 
 function parseIonetMeta(otherInfo: string | null | undefined): null | {
@@ -366,9 +361,6 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const [rawBalanceResponse, setRawBalanceResponse] = useState<string | null>(
     null
   )
-  const [codexUsageOpen, setCodexUsageOpen] = useState(false)
-  const [codexUsageResponse, setCodexUsageResponse] =
-    useState<CodexUsageDialogData | null>(null)
   const currencyLabel = getCurrencyLabel()
   const tokenSuffix = currencyLabel === 'Tokens' ? ' Tokens' : ''
   const withSuffix = (value: string) =>
@@ -469,6 +461,16 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     )
   }
 
+  if (channel.type === 57) {
+    return (
+      <CodexUsageCell
+        channel={channel}
+        used={usedDisplay}
+        usedFull={usedFull}
+      />
+    )
+  }
+
   // Regular channel row: show used and remaining with click to update
   const variant = getBalanceVariant(balance)
   const isInferenceChannel =
@@ -487,22 +489,6 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     }
 
     setIsUpdating(true)
-    if (channel.type === 57) {
-      try {
-        const res = await getCodexUsage(channel.id)
-        if (!res.success) {
-          throw createServerError(res, t('Failed to fetch usage'))
-        }
-        setCodexUsageResponse(res)
-        setCodexUsageOpen(true)
-      } catch (error) {
-        handleServerError(error, t('Failed to fetch usage'))
-      } finally {
-        setIsUpdating(false)
-      }
-      return
-    }
-
     try {
       const response = await updateChannelBalance(channel.id)
       if (response.success && response.balance !== undefined) {
@@ -533,21 +519,17 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   let remainingBadgeLabel = sensitiveVisible ? remainingDisplay : SENSITIVE_MASK
   if (sensitiveVisible && isUpdating) {
     remainingBadgeLabel = t('Updating...')
-  } else if (sensitiveVisible && channel.type === 57) {
-    remainingBadgeLabel = t('Account Info')
   } else if (sensitiveVisible && isInferenceChannel) {
     remainingBadgeLabel = inferenceStatusLabel
   }
   let remainingTooltipLabel = remainingLabel
   if (!sensitiveVisible) {
     remainingTooltipLabel = maskedRemainingLabel
-  } else if (channel.type === 57) {
-    remainingTooltipLabel = t('Click to view Codex usage')
   } else if (isInferenceChannel) {
     remainingTooltipLabel = inferenceStatusLabel
   }
   let remainingBadgeVariant: StatusBadgeProps['variant'] = variant
-  if (channel.type === 57 || isInferenceChannel) {
+  if (isInferenceChannel) {
     remainingBadgeVariant = 'info'
   } else if (isUpdating || !balanceQueryable) {
     remainingBadgeVariant = 'neutral'
@@ -571,7 +553,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       onClick={balanceClickable ? handleClickUpdate : undefined}
     />
   )
-  const balanceQueryHint = balanceClickable && channel.type !== 57
+  const balanceQueryHint = balanceClickable
 
   return (
     <TooltipProvider>
@@ -624,33 +606,6 @@ export function BalanceCell({ channel }: { channel: Channel }) {
         </Tooltip>
       </div>
 
-      <CodexUsageDialog
-        open={codexUsageOpen}
-        onOpenChange={setCodexUsageOpen}
-        channelName={channel.name}
-        channelId={channel.id}
-        channelDisplayName={sensitiveVisible ? undefined : SENSITIVE_MASK}
-        channelDisplayId={sensitiveVisible ? undefined : SENSITIVE_MASK}
-        response={codexUsageResponse}
-        onRefresh={async () => {
-          if (isUpdating) {
-            return
-          }
-          setIsUpdating(true)
-          try {
-            const res = await getCodexUsage(channel.id)
-            if (!res.success) {
-              throw createServerError(res, t('Failed to fetch usage'))
-            }
-            setCodexUsageResponse(res)
-          } catch (error) {
-            handleServerError(error, t('Failed to fetch usage'))
-          } finally {
-            setIsUpdating(false)
-          }
-        }}
-        isRefreshing={isUpdating}
-      />
       {rawBalanceResponse !== null && (
         <BalanceQueryDialog
           initialRawResponse={rawBalanceResponse}
@@ -1053,7 +1008,10 @@ export function useChannelsColumns(
                 ? JSON.parse(channel.other_info)
                 : null
               if (otherInfo) {
-                statusReason = otherInfo.status_reason || ''
+                statusReason =
+                  channel.type === 57
+                    ? codexStatusReason(otherInfo.status_reason, t)
+                    : otherInfo.status_reason || ''
                 statusTime = otherInfo.status_time
                   ? formatTimestampToDate(otherInfo.status_time)
                   : ''

@@ -166,6 +166,9 @@ export type CodexUsageResponse = {
   success: boolean
   message?: string
   upstream_status?: number
+  checked_at?: number
+  retry_after?: number
+  reason?: string
   data?: Record<string, unknown>
 }
 

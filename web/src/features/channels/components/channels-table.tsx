@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type {
   ColumnFiltersState,
@@ -60,6 +60,7 @@ import {
 } from '../constants'
 import { useChannelPriorityDrag } from '../hooks/use-channel-priority-drag'
 import { useChannelPriorityOrder } from '../hooks/use-channel-priority-order'
+import { refreshCodexUsage } from '../hooks/use-codex-usage'
 import {
   channelsQueryKeys,
   aggregateChannelsByTag,
@@ -104,6 +105,7 @@ function isDisabledChannelRow(channel: Channel) {
 
 export function ChannelsTable() {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const {
     enableTagMode,
     sorting,
@@ -615,7 +617,10 @@ export function ChannelsTable() {
                       <Button
                         variant='ghost'
                         size='icon'
-                        onClick={() => void refetch()}
+                        onClick={() => {
+                          void refetch()
+                          void refreshCodexUsage(queryClient)
+                        }}
                         aria-label={t('Refresh')}
                         aria-busy={isFetching}
                         className='text-muted-foreground hover:text-foreground size-8'

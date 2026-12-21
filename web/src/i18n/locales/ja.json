@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Upstream temporarily unavailable": "上流サービスを一時的に利用できません",
+    "Automatic usage updates every 15 seconds": "15 秒ごとに利用枠を自動更新",
+    "Usage updates paused": "利用枠の更新を一時停止中",
+    "Check Codex credentials": "Codex の認証情報を確認してください",
+    "Codex access denied": "Codex へのアクセスが拒否されました",
+    "Rate limited, retrying later": "レート制限中。後ほど再試行します",
+    "Check channel settings": "チャネル設定を確認してください",
+    "One account per channel required": "1 チャネルにつき 1 アカウント",
+    "Usage unavailable, retrying": "利用枠を確認できません。再試行します",
+    "Next check": "次回確認",
+    "Window": "期間",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

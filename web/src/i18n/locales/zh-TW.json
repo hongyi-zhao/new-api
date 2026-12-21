@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Upstream temporarily unavailable": "上游暫時無法使用",
+    "Automatic usage updates every 15 seconds": "每 15 秒自動更新額度",
+    "Usage updates paused": "額度更新已暫停",
+    "Check Codex credentials": "請檢查 Codex 登入狀態",
+    "Codex access denied": "沒有 Codex 存取權限",
+    "Rate limited, retrying later": "已達流量限制，稍後重試",
+    "Check channel settings": "請檢查渠道設定",
+    "One account per channel required": "每個渠道僅支援一個帳號",
+    "Usage unavailable, retrying": "額度暫時無法取得，正在重試",
+    "Next check": "下次查詢",
+    "Window": "時間區間",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

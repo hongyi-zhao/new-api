@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Upstream temporarily unavailable": "Service amont temporairement indisponible",
+    "Automatic usage updates every 15 seconds": "Actualisation automatique du quota toutes les 15 secondes",
+    "Usage updates paused": "Actualisation du quota suspendue",
+    "Check Codex credentials": "Vérifiez les identifiants Codex",
+    "Codex access denied": "Accès à Codex refusé",
+    "Rate limited, retrying later": "Débit limité, nouvel essai ultérieur",
+    "Check channel settings": "Vérifiez la configuration du canal",
+    "One account per channel required": "Un seul compte par canal",
+    "Usage unavailable, retrying": "Quota indisponible, nouvel essai",
+    "Next check": "Prochaine vérification",
+    "Window": "Période",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

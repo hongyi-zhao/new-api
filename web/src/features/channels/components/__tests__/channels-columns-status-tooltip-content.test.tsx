@@ -75,3 +75,43 @@ test('keeps the long string inside the status tooltip is wrapped when show', asy
     'wrap-anywhere'
   )
 })
+
+test.each([
+  [
+    '{"error":{"message":"temporarily overloaded"},"headers":{"private":"detail"}}',
+    'Upstream temporarily unavailable',
+  ],
+  ['HTTP 401 Unauthorized, headers: private', 'Check Codex credentials'],
+  ['HTTP 403 Forbidden, headers: private', 'Codex access denied'],
+  ['HTTP 429 Too many requests, headers: private', 'Rate limits'],
+])(
+  'shows a readable Codex reason and keeps raw diagnostics off-screen: %s',
+  async (reason, summary) => {
+    const channel = channelSchema.parse({
+      id: 1,
+      type: 57,
+      key: '',
+      name: 'Codex',
+      status: 3,
+      created_time: 1,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      other_info: JSON.stringify({ status_reason: reason }),
+    })
+    const client = new QueryClient()
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={client}>
+        <ChannelsProvider>
+          <ExampleAutoDisabledStatusCell channel={channel} />
+        </ChannelsProvider>
+      </QueryClientProvider>
+    )
+    await user.hover(screen.getByText('Auto Disabled'))
+    expect(await screen.findByText(summary, { exact: false })).toBeVisible()
+    expect(document.body).not.toHaveTextContent('private')
+    expect(channel.other_info).toContain('private')
+    client.clear()
+  }
+)

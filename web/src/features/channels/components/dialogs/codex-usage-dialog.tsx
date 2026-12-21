@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   Copy,
   Check,
-  RefreshCw,
   ChevronDown,
   ChevronUp,
   RotateCcw,
@@ -53,7 +52,6 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -71,34 +69,32 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
-import { formatDateTimeStr, formatTimestampToDate } from '@/lib/format'
-import { createServerError, getServerMessage } from '@/lib/server-error-message'
+import {
+  formatDateTimeStr,
+  formatTimestampToDate,
+  formatNumber,
+} from '@/lib/format'
+import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import {
   getCodexResetCredits,
   resetCodexUsage,
   type CodexResetCreditsResponse,
+  type CodexUsageResponse,
 } from '../../api'
-
-type CodexRateLimitWindow = {
-  used_percent?: number
-  reset_at?: number
-  reset_after_seconds?: number
-  limit_window_seconds?: number
-}
-
-type CodexRateLimit = {
-  plan_type?: string
-  allowed?: boolean
-  limit_reached?: boolean
-  primary_window?: CodexRateLimitWindow
-  secondary_window?: CodexRateLimitWindow
-}
+import {
+  remainingPercent,
+  usageWindows,
+  windowPeriod,
+  type CodexRateLimitWindow,
+  type CodexRateLimit,
+  type RateLimitSource,
+} from '../../lib/codex-usage'
 
 type CodexAdditionalRateLimit = {
   limit_name?: string
@@ -146,13 +142,6 @@ type CodexUsagePayload = {
   }
 }
 
-export type CodexUsageDialogData = {
-  success: boolean
-  message?: string
-  upstream_status?: number
-  data?: Record<string, unknown>
-}
-
 type CodexUsageDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -160,14 +149,10 @@ type CodexUsageDialogProps = {
   channelId?: number
   channelDisplayName?: string
   channelDisplayId?: string
-  response: CodexUsageDialogData | null
+  response: CodexUsageResponse | null
+  notice?: string
   onRefresh?: () => void | Promise<void>
   isRefreshing?: boolean
-}
-
-function clampPercent(value: unknown): number {
-  const v = Number(value)
-  return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 0
 }
 
 function formatUnixSeconds(unixSeconds: unknown): string {
@@ -281,66 +266,6 @@ function sortResetCredits(credits: CodexResetCredit[]): CodexResetCredit[] {
   })
 }
 
-function classifyWindowByDuration(
-  windowData?: CodexRateLimitWindow | null
-): 'weekly' | 'fiveHour' | null {
-  const seconds = Number(windowData?.limit_window_seconds)
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    return null
-  }
-  return seconds >= 24 * 60 * 60 ? 'weekly' : 'fiveHour'
-}
-
-type RateLimitSource = {
-  plan_type?: string
-  rate_limit?: CodexRateLimit
-}
-
-function resolveRateLimitWindows(data: RateLimitSource | null): {
-  fiveHourWindow: CodexRateLimitWindow | null
-  weeklyWindow: CodexRateLimitWindow | null
-} {
-  const rateLimit = data?.rate_limit ?? {}
-  const primary = rateLimit?.primary_window ?? null
-  const secondary = rateLimit?.secondary_window ?? null
-  const windows = [primary, secondary].filter(Boolean) as CodexRateLimitWindow[]
-  const planType = normalizePlanType(data?.plan_type ?? rateLimit?.plan_type)
-
-  let fiveHourWindow: CodexRateLimitWindow | null = null
-  let weeklyWindow: CodexRateLimitWindow | null = null
-
-  for (const w of windows) {
-    const bucket = classifyWindowByDuration(w)
-    if (bucket === 'fiveHour' && !fiveHourWindow) {
-      fiveHourWindow = w
-      continue
-    }
-    if (bucket === 'weekly' && !weeklyWindow) {
-      weeklyWindow = w
-    }
-  }
-
-  if (planType === 'free') {
-    if (!weeklyWindow) {
-      weeklyWindow = primary ?? secondary ?? null
-    }
-    return { fiveHourWindow: null, weeklyWindow }
-  }
-
-  if (!fiveHourWindow && !weeklyWindow) {
-    return { fiveHourWindow: primary, weeklyWindow: secondary }
-  }
-
-  if (!fiveHourWindow) {
-    fiveHourWindow = windows.find((w) => w !== weeklyWindow) ?? null
-  }
-  if (!weeklyWindow) {
-    weeklyWindow = windows.find((w) => w !== fiveHourWindow) ?? null
-  }
-
-  return { fiveHourWindow, weeklyWindow }
-}
-
 const PLAN_TYPE_BADGE: Record<
   string,
   { label: string; variant: StatusBadgeProps['variant'] }
@@ -388,11 +313,12 @@ function getResetCreditStatusBadge(
 }
 
 function windowLabel(windowData?: CodexRateLimitWindow | null) {
-  const percent = clampPercent(windowData?.used_percent)
+  const percent = remainingPercent(windowData)
+  if (percent === null) return { percent, variant: 'neutral' as const }
   let variant: StatusBadgeProps['variant'] = 'info'
-  if (percent >= 95) {
+  if (percent <= 5) {
     variant = 'danger'
-  } else if (percent >= 80) {
+  } else if (percent <= 20) {
     variant = 'warning'
   }
   return { percent, variant }
@@ -402,7 +328,10 @@ function getUsageStatusBadge(
   rateLimit: CodexRateLimit | undefined,
   t: (key: string) => string
 ) {
-  if (!rateLimit || Object.keys(rateLimit).length === 0) {
+  if (
+    !rateLimit ||
+    (typeof rateLimit.allowed !== 'boolean' && rateLimit.limit_reached !== true)
+  ) {
     return (
       <StatusBadge label={t('Pending')} variant='neutral' copyable={false} />
     )
@@ -452,12 +381,10 @@ type RateLimitWindowProps = {
 }
 
 function RateLimitWindow(props: RateLimitWindowProps) {
-  const { t } = useTranslation()
-  const hasData =
-    !!props.window &&
-    typeof props.window === 'object' &&
-    Object.keys(props.window).length > 0
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { percent, variant } = windowLabel(props.window)
+  const hasData = percent !== null
 
   return (
     <Card size='sm' className='gap-0 py-0'>
@@ -481,10 +408,10 @@ function RateLimitWindow(props: RateLimitWindowProps) {
                 percentTextClassName[variant ?? 'neutral']
               )}
             >
-              {hasData ? `${percent}%` : '-'}
+              {hasData ? `${formatNumber(percent, locale)}%` : '-'}
             </div>
             <div className='text-muted-foreground mt-1 text-[11px]'>
-              {t('Used')}
+              {t('Remaining')}
             </div>
           </div>
         </div>
@@ -493,7 +420,7 @@ function RateLimitWindow(props: RateLimitWindowProps) {
         {hasData ? (
           <Progress
             value={percent}
-            aria-label={`${props.title} usage: ${percent}%`}
+            aria-label={`${props.title} ${t('Remaining')} ${formatNumber(percent, locale)}%`}
             className='mt-1'
           />
         ) : (
@@ -525,18 +452,24 @@ function RateLimitWindow(props: RateLimitWindowProps) {
 }
 
 function RateLimitWindowGrid(props: {
-  fiveHourWindow?: CodexRateLimitWindow | null
-  weeklyWindow?: CodexRateLimitWindow | null
+  source: RateLimitSource | null
+  checkedAt?: number
 }) {
-  const { t } = useTranslation()
-
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const windows = usageWindows(props.source, props.checkedAt)
+  if (!windows.length) {
+    return <p className='text-muted-foreground text-sm'>{t('No data')}</p>
+  }
   return (
     <div className='grid grid-cols-1 gap-3 md:grid-cols-2'>
-      <RateLimitWindow
-        title={t('5-Hour Window')}
-        window={props.fiveHourWindow}
-      />
-      <RateLimitWindow title={t('Weekly Window')} window={props.weeklyWindow} />
+      {windows.map((w) => (
+        <RateLimitWindow
+          key={w.slot}
+          title={windowPeriod(w, t, locale)}
+          window={w}
+        />
+      ))}
     </div>
   )
 }
@@ -574,7 +507,6 @@ type RateLimitGroupSectionProps = {
 
 function RateLimitGroupSection(props: RateLimitGroupSectionProps) {
   const { t } = useTranslation()
-  const { fiveHourWindow, weeklyWindow } = resolveRateLimitWindows(props.source)
   const statusBadge = getUsageStatusBadge(props.source?.rate_limit, t)
 
   return (
@@ -592,10 +524,7 @@ function RateLimitGroupSection(props: RateLimitGroupSectionProps) {
           </span>
         </div>
       ) : null}
-      <RateLimitWindowGrid
-        fiveHourWindow={fiveHourWindow}
-        weeklyWindow={weeklyWindow}
-      />
+      <RateLimitWindowGrid source={props.source} />
     </section>
   )
 }
@@ -745,7 +674,6 @@ function ResetCreditsPanel(props: {
   errorMessage: string
   resetErrorMessage: string
   resetSuccessMessage: string
-  onRefresh: () => void
   onRequestReset: () => void
 }) {
   const { t } = useTranslation()
@@ -836,16 +764,6 @@ function ResetCreditsPanel(props: {
         <div className='text-muted-foreground text-xs leading-5'>
           {t('Available credits are ordered by soonest expiration.')}
         </div>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={props.onRefresh}
-          disabled={props.isLoading}
-        >
-          <RefreshCw data-icon='inline-start' />
-          {t('Refresh details')}
-        </Button>
       </div>
 
       <div className='bg-muted/30 flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between'>
@@ -911,10 +829,9 @@ export function CodexUsageDialog({
   response,
   onRefresh,
   isRefreshing,
+  notice,
 }: CodexUsageDialogProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const [showRawJson, setShowRawJson] = useState(false)
   const [showResetCredits, setShowResetCredits] = useState(false)
   const [resetCreditsResponse, setResetCreditsResponse] =
     useState<CodexResetCreditsResponse | null>(null)
@@ -944,9 +861,11 @@ export function CodexUsageDialog({
   const rateLimit = payload?.rate_limit
   const accountType = payload?.plan_type ?? rateLimit?.plan_type
   const accountBadge = getAccountTypeBadge(accountType, t)
-  const additionalRateLimits = (payload?.additional_rate_limits ?? []).filter(
-    (item) => item && Object.keys(item).length > 0
-  )
+  const additionalRateLimits = (
+    Array.isArray(payload?.additional_rate_limits)
+      ? payload.additional_rate_limits
+      : []
+  ).filter((item) => item && Object.keys(item).length > 0)
   const resetCredits =
     resetCreditsPayload?.available_count ??
     payload?.rate_limit_reset_credits?.available_count
@@ -962,13 +881,6 @@ export function CodexUsageDialog({
     channelLabelId = ` (#${channelId})`
   }
   const channelLabel = `${channelLabelName}${channelLabelId}`
-  const { fiveHourWindow, weeklyWindow } = resolveRateLimitWindows(payload)
-
-  const errorMessage =
-    response?.success === false
-      ? getServerMessage(response)?.trim() || t('Failed to fetch usage')
-      : ''
-
   const loadResetCredits = useCallback(
     async (force = false) => {
       if (!channelId) {
@@ -1012,7 +924,6 @@ export function CodexUsageDialog({
 
   const handleDialogOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setShowRawJson(false)
       setShowResetCredits(false)
       setResetCreditsResponse(null)
       setResetCreditsError('')
@@ -1062,26 +973,6 @@ export function CodexUsageDialog({
     }
   }
 
-  const rawJsonText = useMemo(() => {
-    if (!response) {
-      return ''
-    }
-    try {
-      return JSON.stringify(
-        {
-          success: response.success,
-          message: response.message,
-          upstream_status: response.upstream_status,
-          data: response.data,
-        },
-        null,
-        2
-      )
-    } catch {
-      return String(response?.data ?? '')
-    }
-  }, [response])
-
   return (
     <Dialog
       open={open}
@@ -1102,10 +993,11 @@ export function CodexUsageDialog({
       }
     >
       <div className='flex flex-col gap-4'>
-        {errorMessage && (
-          <div className='rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400'>
-            {errorMessage}
-          </div>
+        {notice && (
+          <Alert>
+            <AlertTriangle />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
         )}
 
         <Card size='sm' className='bg-muted/30 gap-0 py-0'>
@@ -1113,20 +1005,13 @@ export function CodexUsageDialog({
             <CardTitle className='text-muted-foreground text-xs font-medium'>
               {t('Codex Account Status')}
             </CardTitle>
-            {onRefresh ? (
-              <CardAction>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={onRefresh}
-                  disabled={Boolean(isRefreshing)}
-                >
-                  <RefreshCw data-icon='inline-start' />
-                  {t('Refresh')}
-                </Button>
-              </CardAction>
-            ) : null}
+            <CardDescription className='text-xs tabular-nums'>
+              {t('Last updated:')} {formatTimestampToDate(response?.checked_at)}
+              {isRefreshing && ' …'}
+              {!notice && (
+                <> · {t('Automatic usage updates every 15 seconds')}</>
+              )}
+            </CardDescription>
           </CardHeader>
           <CardContent className='p-4 pt-0'>
             <div className='flex flex-wrap items-center gap-2'>
@@ -1223,7 +1108,6 @@ export function CodexUsageDialog({
               errorMessage={resetCreditsError}
               resetErrorMessage={resetActionError}
               resetSuccessMessage={resetActionMessage}
-              onRefresh={() => void loadResetCredits(true)}
               onRequestReset={() => {
                 setResetActionError('')
                 setResetActionMessage('')
@@ -1241,8 +1125,8 @@ export function CodexUsageDialog({
             {getUsageStatusBadge(rateLimit, t)}
           </SectionHeading>
           <RateLimitWindowGrid
-            fiveHourWindow={fiveHourWindow}
-            weeklyWindow={weeklyWindow}
+            source={payload}
+            checkedAt={response?.checked_at}
           />
         </div>
 
@@ -1273,54 +1157,6 @@ export function CodexUsageDialog({
             </div>
           </div>
         ) : null}
-
-        <Collapsible
-          open={showRawJson}
-          onOpenChange={setShowRawJson}
-          className='rounded-lg border'
-        >
-          <CollapsibleTrigger
-            render={
-              <button
-                type='button'
-                className='hover:bg-muted/40 flex w-full items-center justify-between gap-2 p-3 transition-colors'
-                aria-expanded={showRawJson}
-              />
-            }
-          >
-            <div className='text-sm font-medium'>{t('Raw JSON')}</div>
-            {showRawJson ? (
-              <ChevronUp className='text-muted-foreground h-4 w-4' />
-            ) : (
-              <ChevronDown className='text-muted-foreground h-4 w-4' />
-            )}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <>
-              <div className='flex justify-end border-t px-3 py-2'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={() => copyToClipboard(rawJsonText)}
-                  disabled={!rawJsonText}
-                >
-                  {copiedText === rawJsonText ? (
-                    <Check data-icon='inline-start' className='text-success' />
-                  ) : (
-                    <Copy data-icon='inline-start' />
-                  )}
-                  {t('Copy')}
-                </Button>
-              </div>
-              <ScrollArea className='max-h-[50vh]'>
-                <pre className='bg-muted/30 m-0 p-3 text-xs break-words whitespace-pre-wrap'>
-                  {rawJsonText || '-'}
-                </pre>
-              </ScrollArea>
-            </>
-          </CollapsibleContent>
-        </Collapsible>
       </div>
       <ConfirmDialog
         open={resetConfirmOpen}

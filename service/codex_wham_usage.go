@@ -3,14 +3,27 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 )
+
+type CodexUsageSnapshot struct {
+	Status     int
+	CheckedAt  int64
+	RetryAfter int
+	Body       []byte
+}
+
+var codexUsageReads singleflight.Group
 
 func FetchCodexWhamUsage(
 	ctx context.Context,
@@ -19,39 +32,60 @@ func FetchCodexWhamUsage(
 	accessToken string,
 	accountID string,
 ) (statusCode int, body []byte, err error) {
+	result, err := ReadCodexUsage(ctx, client, baseURL, accessToken, accountID)
+	return result.Status, result.Body, err
+}
+
+// The account page and model discovery may need the same read simultaneously.
+// Coalesce only in-flight GETs with identical upstream, transport and credentials.
+func ReadCodexUsage(ctx context.Context, client *http.Client, baseURL, accessToken, accountID string) (CodexUsageSnapshot, error) {
 	if client == nil {
-		return 0, nil, fmt.Errorf("nil http client")
+		return CodexUsageSnapshot{}, fmt.Errorf("nil http client")
 	}
 	bu := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if bu == "" {
-		return 0, nil, fmt.Errorf("empty baseURL")
-	}
 	at := strings.TrimSpace(accessToken)
 	aid := strings.TrimSpace(accountID)
-	if at == "" {
-		return 0, nil, fmt.Errorf("empty accessToken")
+	if bu == "" || at == "" || aid == "" {
+		return CodexUsageSnapshot{}, fmt.Errorf("missing Codex usage configuration")
 	}
-	if aid == "" {
-		return 0, nil, fmt.Errorf("empty accountID")
+	key := fmt.Sprintf("%p:%x", client.Transport, sha256.Sum256([]byte(bu+"\x00"+aid+"\x00"+at)))
+	read := codexUsageReads.DoChan(key, func() (any, error) {
+		// A disconnected viewer must not cancel another subscriber's read.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(readCtx, http.MethodGet, bu+"/backend-api/wham/usage", nil)
+		if err != nil {
+			return CodexUsageSnapshot{}, err
+		}
+		setCodexWhamRequestHeaders(req, at, aid)
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err := direct.Do(req)
+		if err != nil {
+			return CodexUsageSnapshot{}, err
+		}
+		defer resp.Body.Close()
+		result := CodexUsageSnapshot{Status: resp.StatusCode}
+		if resp.StatusCode != http.StatusOK {
+			retry := resp.Header.Get("Retry-After")
+			if seconds, err := strconv.Atoi(retry); err == nil {
+				result.RetryAfter = max(0, seconds)
+			} else if until, err := http.ParseTime(retry); err == nil {
+				result.RetryAfter = max(0, int(time.Until(until).Seconds())+1)
+			}
+			return result, nil
+		}
+		result.Body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		result.CheckedAt = time.Now().Unix()
+		return result, err
+	})
+	select {
+	case <-ctx.Done():
+		return CodexUsageSnapshot{}, ctx.Err()
+	case value := <-read:
+		result, _ := value.Val.(CodexUsageSnapshot)
+		return result, value.Err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, bu+"/backend-api/wham/usage", nil)
-	if err != nil {
-		return 0, nil, err
-	}
-	setCodexWhamRequestHeaders(req, at, aid)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return resp.StatusCode, nil, err
-	}
-	return resp.StatusCode, body, nil
 }
 
 func FetchCodexWhamRateLimitResetCredits(
