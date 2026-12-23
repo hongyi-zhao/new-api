@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "プロキシ経路",
+    "Inherit channel": "チャネル設定を継承",
+    "Inherit default": "既定値を継承",
+    "Automatic routing": "自動ルーティング",
+    "Direct connection": "直接接続",
+    "Proxy endpoint without credentials": "認証情報を含まないプロキシアドレス",
     "Upstream temporarily unavailable": "上流サービスを一時的に利用できません",
     "Automatic usage updates every 15 seconds": "15 秒ごとに利用枠を自動更新",
     "Usage updates paused": "利用枠の更新を一時停止中",

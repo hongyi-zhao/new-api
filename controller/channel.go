@@ -74,6 +74,7 @@ func clearChannelInfo(channel *model.Channel) {
 	channel.OtherInfo = common.PublicErrorFieldsJSON(channel.OtherInfo)
 	channel.BalanceDetail = channel.GetBalanceDetail()
 	if channel.ChannelInfo.IsMultiKey {
+		channel.ChannelInfo.KeyProxyRoutes = nil
 		channel.ChannelInfo.MultiKeyDisabledReason = nil
 		channel.ChannelInfo.MultiKeyDisabledTime = nil
 	}
@@ -827,6 +828,10 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
+	if addChannelRequest.Channel != nil {
+		// Per-key routes require a stored channel and a fresh key reference.
+		addChannelRequest.Channel.ChannelInfo.KeyProxyRoutes = nil
+	}
 	// Binding a plugin needs the same permission on a New API channel as the
 	// type-61 channel dedicated to it.
 	if addChannelRequest.Channel != nil &&
@@ -1882,12 +1887,14 @@ func CopyChannel(c *gin.Context) {
 
 // MultiKeyManageRequest represents the request for multi-key management operations
 type MultiKeyManageRequest struct {
-	ChannelId int    `json:"channel_id"`
-	Action    string `json:"action"`              // "disable_key", "enable_key", "delete_key", "delete_disabled_keys", "get_key_status"
-	KeyIndex  *int   `json:"key_index,omitempty"` // for disable_key, enable_key, and delete_key actions
-	Page      int    `json:"page,omitempty"`      // for get_key_status pagination
-	PageSize  int    `json:"page_size,omitempty"` // for get_key_status pagination
-	Status    *int   `json:"status,omitempty"`    // for get_key_status filtering: 1=enabled, 2=manual_disabled, 3=auto_disabled, nil=all
+	KeyRef    string  `json:"key_ref,omitempty"`
+	Proxy     *string `json:"proxy,omitempty"`
+	ChannelId int     `json:"channel_id"`
+	Action    string  `json:"action"`              // "disable_key", "enable_key", "delete_key", "delete_disabled_keys", "get_key_status"
+	KeyIndex  *int    `json:"key_index,omitempty"` // for disable_key, enable_key, and delete_key actions
+	Page      int     `json:"page,omitempty"`      // for get_key_status pagination
+	PageSize  int     `json:"page_size,omitempty"` // for get_key_status pagination
+	Status    *int    `json:"status,omitempty"`    // for get_key_status filtering: 1=enabled, 2=manual_disabled, 3=auto_disabled, nil=all
 }
 
 // MultiKeyStatusResponse represents the response for key status query
@@ -1904,6 +1911,8 @@ type MultiKeyStatusResponse struct {
 }
 
 type KeyStatus struct {
+	KeyRef       string `json:"key_ref,omitempty"`
+	Proxy        string `json:"proxy,omitempty"`
 	Index        int    `json:"index"`
 	Status       int    `json:"status"` // 1: enabled, 2: disabled
 	DisabledTime int64  `json:"disabled_time,omitempty"`
@@ -1953,7 +1962,23 @@ func ManageMultiKeys(c *gin.Context) {
 	}
 
 	switch request.Action {
+	case "set_key_proxy":
+		if request.KeyIndex == nil || request.Proxy == nil || request.KeyRef == "" {
+			common.ApiErrorT(c, "Invalid request parameters")
+			return
+		}
+		_, err := model.UpdateChannelLocked(channel.Id, func(stored *model.Channel) error {
+			return stored.SetKeyProxy(*request.KeyIndex, request.KeyRef, *request.Proxy)
+		})
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		model.InitChannelCache()
+		c.JSON(http.StatusOK, gin.H{"success": true})
+		return
 	case "get_key_status":
+		canRoute := authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite)
 		keys := channel.GetKeys()
 
 		// Default pagination parameters
@@ -2009,7 +2034,13 @@ func ManageMultiKeys(c *gin.Context) {
 				keyPreview = key[:10] + "..."
 			}
 
+			var keyRef, route string
+			if canRoute {
+				keyRef = channel.KeyProxyRef(key)
+				route = channel.ChannelInfo.KeyProxyRoutes[keyRef]
+			}
 			allKeyStatusList = append(allKeyStatusList, KeyStatus{
+				KeyRef: keyRef, Proxy: route,
 				Index:        i,
 				Status:       status,
 				DisabledTime: disabledTime,
@@ -2356,7 +2387,7 @@ func ManageMultiKeys(c *gin.Context) {
 }
 
 func multiKeyActionRequiresSensitiveWrite(action string) bool {
-	return action == "delete_key" || action == "delete_disabled_keys"
+	return action == "set_key_proxy" || action == "delete_key" || action == "delete_disabled_keys"
 }
 
 // OllamaPullModel 拉取 Ollama 模型

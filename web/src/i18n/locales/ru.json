@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "Маршрут прокси",
+    "Inherit channel": "Использовать настройки канала",
+    "Inherit default": "По умолчанию",
+    "Automatic routing": "Автоматическая маршрутизация",
+    "Direct connection": "Прямое подключение",
+    "Proxy endpoint without credentials": "Адрес прокси без учётных данных",
     "Upstream temporarily unavailable": "Вышестоящий сервис временно недоступен",
     "Automatic usage updates every 15 seconds": "Автообновление квоты каждые 15 секунд",
     "Usage updates paused": "Обновление квоты приостановлено",

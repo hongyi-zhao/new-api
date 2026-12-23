@@ -298,7 +298,6 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		}
 		return err
 	}
-	proxy := ch.GetSetting().Proxy
 	baseURL := ch.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(ch.Type)
@@ -324,10 +323,11 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	// A batch query carries one credential, so it holds only the tasks one
 	// credential account submitted: another account's answer could report a
 	// finished task missing and refund it.
-	var accounts []string
-	batches := make(map[string][]*model.Task)
+	type batchKey struct{ account, key string }
+	var accounts []batchKey
+	batches := make(map[batchKey][]*model.Task)
 	for _, task := range tasks {
-		account := task.PrivateData.CredentialAccount
+		account := batchKey{task.PrivateData.CredentialAccount, task.PrivateData.Key}
 		if _, ok := batches[account]; !ok {
 			accounts = append(accounts, account)
 		}
@@ -338,7 +338,17 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := pollTaskBatch(ctx, adaptor, channelId, baseURL, ch.Key, proxy, batches[account]); err != nil {
+		key := account.key
+		if key == "" {
+			key = ch.Key
+		}
+		route := ch.SettingForKey(key)
+		if key != info.ApiKey || route.Proxy != info.ChannelSetting.Proxy {
+			info.ApiKey = key
+			info.ChannelSetting = route
+			adaptor.Init(info)
+		}
+		if err := pollTaskBatch(ctx, adaptor, channelId, baseURL, key, route.Proxy, batches[account]); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -561,8 +571,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if ch.GetBaseURL() != "" {
 		baseURL = ch.GetBaseURL()
 	}
-	proxy := ch.GetSetting().Proxy
-
 	task := taskM[taskId]
 	if task == nil {
 		logger.LogError(ctx, common.LogText("Task %s not found in taskM", taskId))
@@ -575,7 +583,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		key = privateData.Key
 	}
 	snap := task.Snapshot()
-	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
+	resp, err := adaptor.FetchTask(baseURL, key, task, ch.SettingForKey(key).Proxy)
 	if err != nil {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassTransport, 0, err.Error())
 	}

@@ -22,6 +22,9 @@ func ParseProxyURLRuntime(rawProxyURL string) (*url.URL, bool, error) {
 
 func parseProxyURL(rawProxyURL string, allowLegacySuffix bool) (*url.URL, bool, error) {
 	trimmedProxyURL := strings.TrimSpace(rawProxyURL)
+	if trimmedProxyURL == "direct" {
+		return &url.URL{Scheme: "direct"}, false, nil
+	}
 	if trimmedProxyURL == "" {
 		return nil, false, nil
 	}

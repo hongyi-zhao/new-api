@@ -238,7 +238,7 @@ func initTaskArtifactAdaptor(task *model.Task) (relaychannel.TaskAdaptor, error)
 			ChannelId:       channelModel.Id,
 			ChannelBaseUrl:  baseURL,
 			ApiKey:          pluginKey,
-			ChannelSetting:  channelModel.GetSetting(),
+			ChannelSetting:  channelModel.SettingForKey(pluginKey),
 			HeadersOverride: channelModel.GetHeaderOverride(),
 		},
 	})

@@ -85,6 +85,7 @@ func UpdateChannelLocked(channelID int, update func(channel *Channel) error) (*C
 		channel.Keys = nil
 		updates := map[string]any{}
 		if channel.Key != key {
+			channel.pruneKeyProxies()
 			updates["key"], keyChanged = channel.Key, true
 		}
 		if channel.Status != status {

@@ -407,7 +407,7 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
 		}
 		key = strings.TrimSpace(key)
-		models, err := gemini.FetchGeminiModels(baseURL, key, channel.GetSetting())
+		models, err := gemini.FetchGeminiModels(baseURL, key, channel.SettingForKey(key))
 		if err != nil {
 			return nil, err
 		}
@@ -462,7 +462,7 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		return nil, sanitizeFetchModelsError(err, key)
 	}
 
-	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel, headers)
+	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel.WithKeyRoute(key), headers)
 	if err != nil {
 		return nil, sanitizeAdvancedCustomRequestError(err, key, url)
 	}
@@ -508,7 +508,7 @@ func fetchAdvancedCustomUpstreamModelIDs(channel *model.Channel, baseURL string)
 		return nil, sanitizeFetchModelsError(err, key)
 	}
 
-	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel, headers)
+	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel.WithKeyRoute(key), headers)
 	if err != nil {
 		return nil, sanitizeFetchModelsError(err, key)
 	}
@@ -540,7 +540,7 @@ func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugi
 			ChannelMultiKeyIndex: pluginKeyIndex(channel, key),
 			ChannelBaseUrl:       channel.GetBaseURL(),
 			ApiKey:               key,
-			ChannelSetting:       channel.GetSetting(),
+			ChannelSetting:       channel.SettingForKey(key),
 			ChannelOtherSettings: settings,
 		},
 	}
@@ -549,7 +549,7 @@ func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugi
 			return applyFetchModelsHeaderOverrides(channel, apiKey, headers)
 		},
 		Send: func(request *http.Request) (*http.Response, error) {
-			return sendChannelRequest(channel, request)
+			return sendChannelRequest(channel.WithKeyRoute(key), request)
 		},
 	})
 	if err != nil {

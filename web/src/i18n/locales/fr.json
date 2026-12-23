@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "Routage du proxy",
+    "Inherit channel": "Hériter du canal",
+    "Inherit default": "Utiliser la valeur par défaut",
+    "Automatic routing": "Routage automatique",
+    "Direct connection": "Connexion directe",
+    "Proxy endpoint without credentials": "Adresse du proxy sans identifiants",
     "Upstream temporarily unavailable": "Service amont temporairement indisponible",
     "Automatic usage updates every 15 seconds": "Actualisation automatique du quota toutes les 15 secondes",
     "Usage updates paused": "Actualisation du quota suspendue",

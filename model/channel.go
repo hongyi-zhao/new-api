@@ -71,6 +71,7 @@ type Channel struct {
 const ChannelStatusReasonAllKeysDisabled = "All keys are disabled"
 
 type ChannelInfo struct {
+	KeyProxyRoutes         map[string]string     `json:"key_proxy_routes,omitempty"`          // opaque credential reference -> endpoint or direct
 	IsMultiKey             bool                  `json:"is_multi_key"`                        // 是否多Key模式
 	MultiKeySize           int                   `json:"multi_key_size"`                      // 多Key模式下的Key数量
 	MultiKeyStatusList     map[int]int           `json:"multi_key_status_list"`               // key状态列表，key index -> status
@@ -637,6 +638,7 @@ func (channel *Channel) Update() error {
 		var keyStr string
 		if existing, err := GetChannelById(channel.Id, true); err == nil {
 			keyStr = existing.Key
+			channel.ChannelInfo.KeyProxyRoutes = existing.ChannelInfo.KeyProxyRoutes
 		}
 		// Parse the key list (supports newline separation or JSON array)
 		keys := []string{}

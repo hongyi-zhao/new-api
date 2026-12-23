@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "Proxy route",
+    "Inherit channel": "Inherit channel",
+    "Inherit default": "Inherit default",
+    "Automatic routing": "Automatic routing",
+    "Direct connection": "Direct connection",
+    "Proxy endpoint without credentials": "Proxy endpoint without credentials",
     "Upstream temporarily unavailable": "Upstream temporarily unavailable",
     "Automatic usage updates every 15 seconds": "Automatic usage updates every 15 seconds",
     "Usage updates paused": "Usage updates paused",

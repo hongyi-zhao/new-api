@@ -348,7 +348,9 @@ func (a *Adaptor) dialWebSocket(c *gin.Context, info *relaycommon.RelayInfo, req
 	dialer := *websocket.DefaultDialer
 	dialer.Subprotocols = request.Protocols
 	dialer.HandshakeTimeout = 30 * time.Second
-	if info.ChannelSetting.Proxy != "" {
+	if info.ChannelSetting.Proxy == "direct" {
+		dialer.Proxy = nil
+	} else if info.ChannelSetting.Proxy != "" {
 		proxyURL, _, proxyErr := common2.ParseProxyURLRuntime(info.ChannelSetting.Proxy)
 		if proxyErr != nil {
 			return nil, proxyErr

@@ -16,6 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMultiKeyProxyNeedsSensitiveWrite(t *testing.T) {
+	require.True(t, multiKeyActionRequiresSensitiveWrite("set_key_proxy"))
+	require.False(t, multiKeyActionRequiresSensitiveWrite("get_key_status"))
+}
+
 func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()

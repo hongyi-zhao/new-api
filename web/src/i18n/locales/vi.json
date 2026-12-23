@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "Đường dẫn proxy",
+    "Inherit channel": "Kế thừa từ kênh",
+    "Inherit default": "Dùng mặc định",
+    "Automatic routing": "Định tuyến tự động",
+    "Direct connection": "Kết nối trực tiếp",
+    "Proxy endpoint without credentials": "Địa chỉ proxy không có thông tin đăng nhập",
     "Upstream temporarily unavailable": "Dịch vụ nguồn tạm thời không khả dụng",
     "Automatic usage updates every 15 seconds": "Tự động cập nhật hạn mức mỗi 15 giây",
     "Usage updates paused": "Đã tạm dừng cập nhật hạn mức",

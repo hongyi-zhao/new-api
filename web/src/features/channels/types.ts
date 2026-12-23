@@ -271,6 +271,8 @@ export interface CopyChannelResponse {
 // ============================================================================
 
 export interface KeyStatus {
+  key_ref?: string
+  proxy?: string
   index: number
   status: number // 1: enabled, 2: manual disabled, 3: auto disabled
   disabled_time?: number
@@ -355,7 +357,10 @@ export interface CopyChannelParams {
 
 export interface MultiKeyManageParams {
   channel_id: number
+  key_ref?: string
+  proxy?: string
   action:
+    | 'set_key_proxy'
     | 'get_key_status'
     | 'disable_key'
     | 'enable_key'

@@ -53,6 +53,16 @@ function newAPIForm(baseUrl: string) {
 }
 
 describe('New API channel', () => {
+  test('explicit direct survives validation while unknown proxy modes fail', () => {
+    const base = newAPIForm('https://example.org')
+    expect(
+      channelFormSchema.safeParse({ ...base, proxy: 'direct' }).success
+    ).toBe(true)
+    expect(
+      channelFormSchema.safeParse({ ...base, proxy: 'not-a-proxy' }).success
+    ).toBe(false)
+  })
+
   test('registers selection, ordering, model discovery, and icon metadata', () => {
     const option = CHANNEL_TYPE_OPTIONS.find(
       (item) => item.value === CHANNEL_TYPE_NEW_API

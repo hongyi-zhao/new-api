@@ -238,6 +238,7 @@ import {
 } from '../model-mapping-editor'
 import { ModelRedirectPanel } from '../model-redirect-panel'
 import { PluginChannelRoutes } from '../plugin-channel-routes'
+import { ProxyPreset } from '../proxy-route'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { UpstreamModelSelection } from '../upstream-model-selection'
 import {
@@ -1962,6 +1963,7 @@ export function ChannelMutateDrawer({
           <FormControl>
             <Input placeholder={t('socks5://user:pass@host:port')} {...field} />
           </FormControl>
+          <ProxyPreset value={field.value ?? ''} onChange={field.onChange} />
           <FormDescription>
             {t(
               'Network proxy for this channel (supports HTTP, HTTPS, SOCKS5, and SOCKS5H)'

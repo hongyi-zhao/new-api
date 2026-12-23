@@ -172,6 +172,9 @@ func GetSSRFProtectedHTTPClient() *http.Client {
 }
 
 func newProxyURLConfig(parsedURL *url.URL) *proxyURLConfig {
+	if parsedURL.Scheme == "direct" {
+		return &proxyURLConfig{parsedURL: parsedURL, cacheKey: "direct"}
+	}
 	return &proxyURLConfig{
 		parsedURL: parsedURL,
 		cacheKey:  parsedURL.String(),
@@ -294,6 +297,9 @@ func (cache *proxyHTTPClientCache) reset() map[string]*http.Client {
 
 func configureProxyTransport(transport *http.Transport, proxyURL *url.URL) error {
 	switch proxyURL.Scheme {
+	case "direct":
+		transport.Proxy = nil
+		return nil
 	case "http", "https":
 		transport.Proxy = http.ProxyURL(proxyURL)
 		return nil

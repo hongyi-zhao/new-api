@@ -51,6 +51,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  manageMultiKeys,
   getMultiKeyStatus,
   enableMultiKey,
   disableMultiKey,
@@ -74,6 +75,7 @@ import { formatChannelBalanceSummary } from '../../lib/channel-balance'
 import type { KeyStatus, MultiKeyConfirmAction } from '../../types'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
+import { KeyProxy } from '../proxy-route'
 import { StatisticsCard } from './multi-key-statistics-card'
 import { MultiKeyTableRowActions } from './multi-key-table-row-actions'
 
@@ -449,6 +451,43 @@ export function MultiKeyManageDialog({
                     className: 'w-32',
                     cell: (key) => renderStatusBadge(key.status),
                   },
+                  ...(canEditSensitive && keys.some((k) => k.key_ref)
+                    ? [
+                        {
+                          id: 'proxy',
+                          header: t('Proxy route'),
+                          className: 'w-56',
+                          cell: (key: KeyStatus) =>
+                            key.key_ref && currentRow ? (
+                              <KeyProxy
+                                key={`${key.key_ref}:${key.proxy ?? ''}`}
+                                value={key.proxy ?? ''}
+                                save={async (proxy) => {
+                                  const result = await manageMultiKeys({
+                                    channel_id: currentRow.id,
+                                    action: 'set_key_proxy',
+                                    key_index: key.index,
+                                    key_ref: key.key_ref,
+                                    proxy,
+                                  })
+                                  if (!result.success) {
+                                    handleServerError(
+                                      result,
+                                      t('Operation failed')
+                                    )
+                                    return
+                                  }
+                                  toast.success(t('Operation successful'))
+                                  queryClient.invalidateQueries({
+                                    queryKey: channelsQueryKeys.lists(),
+                                  })
+                                  await loadKeyStatus(currentPage, pageSize)
+                                }}
+                              />
+                            ) : null,
+                        },
+                      ]
+                    : []),
                   ...(keyBalances
                     ? [
                         {

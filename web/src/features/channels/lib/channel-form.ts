@@ -56,7 +56,7 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
 
 function isOptionalProxyURL(value: string | undefined): boolean {
   const trimmedValue = value?.trim() || ''
-  if (!trimmedValue) return true
+  if (!trimmedValue || trimmedValue === 'direct') return true
 
   const schemeSeparatorIndex = trimmedValue.indexOf('://')
   if (schemeSeparatorIndex <= 0) return false

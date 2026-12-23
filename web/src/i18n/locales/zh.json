@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Proxy route": "代理出口",
+    "Inherit channel": "继承渠道设置",
+    "Inherit default": "沿用默认设置",
+    "Automatic routing": "自动分流",
+    "Direct connection": "直接连接",
+    "Proxy endpoint without credentials": "不含用户名和密码的代理地址",
     "Upstream temporarily unavailable": "上游暂时不可用",
     "Automatic usage updates every 15 seconds": "每 15 秒自动更新额度",
     "Usage updates paused": "额度更新已暂停",

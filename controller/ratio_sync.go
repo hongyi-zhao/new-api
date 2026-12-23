@@ -21,6 +21,7 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/samber/lo"
@@ -330,6 +331,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 				return
 			}
 
+			fetchClient := client
 			// OpenRouter requires Bearer token auth
 			if isOpenRouter && chItem.ID != 0 {
 				dbCh, err := model.GetChannelById(chItem.ID, true)
@@ -346,6 +348,14 @@ func FetchUpstreamRatios(c *gin.Context) {
 					ch <- upstreamResult{Name: uniqueName, Err: "no API key configured for this channel"}
 					return
 				}
+				settings := dbCh.SettingForKey(key)
+				if settings.Proxy != "" {
+					fetchClient, err = service.GetHttpClientWithProxySettings(settings.Proxy, settings)
+					if err != nil {
+						ch <- upstreamResult{Name: uniqueName, Err: "invalid channel proxy"}
+						return
+					}
+				}
 				httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(key))
 			} else if isOpenRouter {
 				ch <- upstreamResult{Name: uniqueName, Err: "OpenRouter requires a valid channel with API key"}
@@ -356,7 +366,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 			var resp *http.Response
 			var lastErr error
 			for attempt := range 3 {
-				resp, lastErr = client.Do(httpReq)
+				resp, lastErr = fetchClient.Do(httpReq)
 				if lastErr == nil {
 					break
 				}
