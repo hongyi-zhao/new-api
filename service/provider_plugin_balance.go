@@ -34,6 +34,15 @@ func PluginBalanceUSD(result jsplugin.BalanceResult) (balance float64, ok bool) 
 // UpdatePluginKeyBalances merges results into the channel's per-key balance
 // records and updates the USD balance when the results have one.
 func UpdatePluginKeyBalances(channel *model.Channel, balances map[int]model.ChannelBalanceDetail) (*model.ChannelBalanceDetail, error) {
+	if result, ok := balances[0]; ok && !channel.ChannelInfo.IsMultiKey && result.Error == "" {
+		var windows []model.QuotaWindow
+		for _, w := range result.Windows {
+			if w.Limit > 0 && w.Used >= 0 && w.Used <= w.Limit {
+				windows = append(windows, model.QuotaWindow{Remaining: 100 * (1 - w.Used/w.Limit), ResetAt: w.ResetAt})
+			}
+		}
+		model.ObserveChannelUsage(channel, "", windows)
+	}
 	return model.UpdateChannelBalanceDetail(channel.Id, func(stored *model.ChannelBalanceDetail) (*model.ChannelBalanceDetail, *float64) {
 		if stored == nil {
 			stored = &model.ChannelBalanceDetail{}

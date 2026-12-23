@@ -203,7 +203,7 @@ func GetRandomSatisfiedChannel(
 		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
 	}
 
-	return PickWeightedChannel(targetChannels)
+	return PickWeightedChannel(scheduledChannels(targetChannels, func(ch *Channel) *Channel { return ch }))
 }
 
 // PickWeightedChannel selects among channels at the same priority. A set

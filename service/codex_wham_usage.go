@@ -36,6 +36,7 @@ func ObserveCodexQuota(channel *model.Channel, body []byte) {
 		ResetAfter int64    `json:"reset_after_seconds"`
 	}
 	var usage struct {
+		Plan  string `json:"plan_type"`
 		Limit struct {
 			Allowed   *bool  `json:"allowed"`
 			Reached   *bool  `json:"limit_reached"`
@@ -49,8 +50,16 @@ func ObserveCodexQuota(channel *model.Channel, body []byte) {
 	limit := usage.Limit
 	now := time.Now()
 	var until time.Time
+	var windows []model.QuotaWindow
 	blocked := limit.Allowed != nil && !*limit.Allowed || limit.Reached != nil && *limit.Reached
 	for _, w := range []window{limit.Primary, limit.Secondary} {
+		if w.Used != nil && *w.Used >= 0 && *w.Used <= 100 {
+			reset := w.ResetAt
+			if reset == 0 && w.ResetAfter > 0 {
+				reset = now.Unix() + w.ResetAfter
+			}
+			windows = append(windows, model.QuotaWindow{Remaining: 100 - *w.Used, ResetAt: reset})
+		}
 		if w.Used != nil && *w.Used >= 100 {
 			blocked = true
 			if reset := retryDeadline(now, w.ResetAfter, w.ResetAt); reset.After(until) {
@@ -61,6 +70,7 @@ func ObserveCodexQuota(channel *model.Channel, body []byte) {
 	if blocked && until.IsZero() {
 		until = now.Add(time.Minute)
 	}
+	model.ObserveChannelUsage(channel, usage.Plan, windows)
 	if blocked || limit.Allowed != nil || limit.Reached != nil ||
 		(limit.Primary.Used != nil && limit.Secondary.Used != nil) {
 		model.ObserveRelayQuota(channel, until)

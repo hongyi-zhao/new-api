@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -11,9 +12,57 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCodexCatalogSchedulingRespectsPinAndFailedCredentials(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	before := model.CurrentRequestPolicy().Options["ChannelSchedule"]
+	saved := common.OptionMap
+	common.OptionMap = maps.Clone(model.CurrentRequestPolicy().Options)
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateOption("ChannelSchedule", before))
+		common.OptionMap = saved
+	})
+	a := &model.Channel{Id: 8111, Type: constant.ChannelTypeCodex, Key: "first", Group: "default", Models: "chat", Status: common.ChannelStatusEnabled}
+	b := &model.Channel{Id: 8112, Type: constant.ChannelTypeCodex, Key: "second", Group: "default", Models: "chat", Status: common.ChannelStatusEnabled}
+	for _, ch := range []*model.Channel{a, b} {
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(db))
+	}
+	model.InitChannelCache()
+	old := model.CodexCatalogAllows
+	model.CodexCatalogAllows = func(_ *model.Channel, name string) bool { return name == "chat" }
+	t.Cleanup(func() { model.CodexCatalogAllows = old })
+	ObserveCodexQuota(a, []byte(`{"plan_type":"free","rate_limit":{"primary_window":{"used_percent":2,"reset_after_seconds":120},"secondary_window":{"used_percent":95,"reset_after_seconds":7200}}}`))
+	ObserveCodexQuota(b, []byte(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":30,"reset_after_seconds":3600}}}`))
+	t.Cleanup(func() { ObserveCodexQuota(a, []byte(`{"rate_limit":{"allowed":true}}`)) })
+	for _, tc := range []struct {
+		strategy string
+		want     int
+		pin      bool
+	}{
+		{"balance", b.Id, false}, {"free", a.Id, false}, {"reset", a.Id, false}, {"free", b.Id, true},
+	} {
+		require.NoError(t, model.UpdateOption("ChannelSchedule", `{"strategy":"`+tc.strategy+`","channels":[]}`))
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		if tc.pin {
+			GetChannelConstraints(ctx).AddPin(dto.ChannelPin{ChannelId: b.Id, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
+		}
+		selected, _, err := SelectChannelForRequest(ctx, "chat", &RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: "chat"})
+		require.Nil(t, err)
+		require.Equal(t, tc.want, selected.Id)
+	}
+	ObserveCodexQuota(a, []byte(`{"plan_type":"free","rate_limit":{"allowed":false,"primary_window":{"used_percent":100,"reset_after_seconds":120}}}`))
+	selected, err := model.GetRandomSatisfiedChannel("default", "chat", 0, nil)
+	require.NoError(t, err)
+	require.Equal(t, b.Id, selected.Id, "a depleted free account cannot win the free preference")
+}
 
 func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
