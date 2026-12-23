@@ -34,6 +34,7 @@ jobs:
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run test --maxWorkers=3 src/features/channels/components/__tests__/{codex-live-usage,channels-columns-status-tooltip-content,channel-balance-cell,row-actions-query-balance}.test.tsx
+          bun run test src/features/channels/lib/__tests__/new-api-channel.test.ts
           bun run build
       - name: Test the relay, channel health and catalog
         env:
@@ -42,4 +43,5 @@ jobs:
         run: |
           (cd relaykit && go test -count=1 ./relayconvert/reasoning)
           go test -count=1 -run '^Test(Codex(Catalog|UsageReadOnly)|RelayFailover|DecideRelayRetryReasons|ResponsesHTTPHealthCountsFinalResult|ChannelAffinityRetryPriorities)' ./service ./controller
+          go test -count=1 -run '^Test(KeyProxyIsolationAndRotation|KeyProxyFollowsSelectedKeyOnRetry|MultiKeyProxyNeedsSensitiveWrite|ChannelReaderResponses|ExplicitDirectProxySkipsEnvironment|NativeImageQuotaAtSettlement|AuthenticatorCodeLifetime|AuthenticatorRejectsStaleFactor)$' ./model ./middleware ./controller ./service ./relay/channel/gemini
           go build -trimpath -o "$RUNNER_TEMP/new-api" .
