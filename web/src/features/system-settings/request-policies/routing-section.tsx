@@ -33,6 +33,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { ChannelAffinitySection } from '../general/channel-affinity'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { getPolicyConfig, type PolicyConfig } from './api'
+import { ChannelScheduleSettings } from './channel-schedule-settings'
 import { policyLabel } from './policy-label'
 import { RetrySection } from './retry-section'
 import {
@@ -92,6 +93,9 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
     const delta = Object.fromEntries(
       Object.entries(next).filter(([key, value]) => {
         const previous = props.config.options[key]
+        if (key === 'ChannelSchedule') {
+          return value !== routingPolicyOptions(defaults).ChannelSchedule
+        }
         if (key === 'channel_affinity_setting.rules') {
           return (
             JSON.stringify(JSON.parse(value)) !==
@@ -127,6 +131,7 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
           isSaving={mutation.isPending}
         />
         <div className='min-w-0 space-y-4'>
+          <ChannelScheduleSettings />
           <AffinitySettings />
           <FormField
             control={form.control}

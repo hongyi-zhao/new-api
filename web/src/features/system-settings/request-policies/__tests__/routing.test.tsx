@@ -118,6 +118,89 @@ function show() {
     </QueryClientProvider>
   )
 }
+it('lists all scheduling preferences and saves a preferred channel without changing affinity or retries', async () => {
+  show()
+  const picker = await screen.findByRole('combobox', {
+    name: 'Scheduling preference',
+  })
+  expect(picker).toHaveValue('default')
+  expect(
+    within(picker)
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+  ).toEqual([
+    'Default',
+    'Preferred channel first',
+    'Drain in order',
+    'Highest remaining percentage',
+    'Earliest effective reset',
+    'Earliest expiry',
+    'Free plan first',
+    'Lowest marginal cost',
+  ])
+  const user = userEvent.setup()
+  await user.selectOptions(picker, 'preferred')
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  await user.click(save)
+  expect(await screen.findByText('Channel ID is required')).toBeVisible()
+  expect(api.patch).not.toHaveBeenCalled()
+  const id = screen.getByRole('spinbutton', { name: 'Preferred channel ID' })
+  await user.type(id, '21')
+  await user.click(save)
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(api.patch).mock.calls[0][1]).toEqual({
+    options: {
+      ChannelSchedule: JSON.stringify({
+        strategy: 'preferred',
+        preferred_id: 21,
+        channels: [],
+      }),
+    },
+  })
+})
+
+it('validates duplicate IDs and temporary percentages, preserving zero costs and drain order', async () => {
+  currentOptions.ChannelSchedule = JSON.stringify({
+    strategy: 'cost',
+    channels: [
+      { channel_id: 31, cost: 0 },
+      { channel_id: 32, free: true, remaining: 35, reset_at: 4102444800 },
+    ],
+  })
+  show()
+  const picker = await screen.findByRole('combobox', {
+    name: 'Scheduling preference',
+  })
+  const user = userEvent.setup()
+  await user.selectOptions(picker, 'drain')
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  const [up, second] = screen.getAllByRole('button', { name: 'Move up' })
+  expect(up).toBeDisabled()
+  second.focus()
+  await user.keyboard('{Enter}')
+  await user.click(screen.getByRole('button', { name: 'Add scheduling entry' }))
+  const id = screen.getAllByRole('spinbutton', { name: 'Channel ID' })[2]
+  await user.type(id, '31')
+  await user.type(
+    screen.getAllByRole('spinbutton', { name: 'Remaining percentage' })[2],
+    '41'
+  )
+  await user.click(save)
+  expect(await screen.findByText('Duplicate channel ID')).toBeVisible()
+  expect(screen.getByText('Set a reset time for this percentage')).toBeVisible()
+  expect(api.patch).not.toHaveBeenCalled()
+  await user.click(screen.getAllByRole('button', { name: 'Remove' })[2])
+  await user.click(save)
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
+  expect(JSON.parse(currentOptions.ChannelSchedule)).toEqual({
+    strategy: 'drain',
+    channels: [
+      { channel_id: 32, free: true, remaining: 35, reset_at: 4102444800 },
+      { channel_id: 31, cost: 0 },
+    ],
+  })
+})
+
 it('opens global affinity settings and the complete rules table without switching views', async () => {
   show()
   expect(await screen.findByRole('table')).toBeVisible()
