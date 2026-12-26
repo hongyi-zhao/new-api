@@ -31,35 +31,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type OpenAIModel struct {
-	ID         string         `json:"id"`
-	Object     string         `json:"object"`
-	Created    int64          `json:"created"`
-	OwnedBy    string         `json:"owned_by"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
-	Permission []struct {
-		ID                 string `json:"id"`
-		Object             string `json:"object"`
-		Created            int64  `json:"created"`
-		AllowCreateEngine  bool   `json:"allow_create_engine"`
-		AllowSampling      bool   `json:"allow_sampling"`
-		AllowLogprobs      bool   `json:"allow_logprobs"`
-		AllowSearchIndices bool   `json:"allow_search_indices"`
-		AllowView          bool   `json:"allow_view"`
-		AllowFineTuning    bool   `json:"allow_fine_tuning"`
-		Organization       string `json:"organization"`
-		Group              string `json:"group"`
-		IsBlocking         bool   `json:"is_blocking"`
-	} `json:"permission"`
-	Root   string `json:"root"`
-	Parent string `json:"parent"`
-}
-
-type OpenAIModelsResponse struct {
-	Data    []OpenAIModel `json:"data"`
-	Success bool          `json:"success"`
-}
-
 func parseStatusFilter(statusParam string) int {
 	switch strings.ToLower(statusParam) {
 	case "enabled", "1":
@@ -114,7 +85,7 @@ func modelUpdateSettings(raw string) string {
 		Added     []string `json:"upstream_model_update_last_detected_models,omitempty"`
 		Removed   []string `json:"upstream_model_update_last_removed_models,omitempty"`
 		Ignored   []string `json:"upstream_model_update_ignored_models,omitempty"`
-		ServeAll  bool     `json:"serve_upstream_models,omitempty"`
+		ServeAll  *bool    `json:"serve_upstream_models,omitempty"`
 	}
 	if raw == "" || common.UnmarshalJsonStr(raw, &updates) != nil {
 		return ""
@@ -374,11 +345,18 @@ func buildFetchModelsHeaders(channel *model.Channel, key string) (http.Header, e
 	switch channel.Type {
 	case constant.ChannelTypeAnthropic:
 		headers = GetClaudeAuthHeader(key)
+	case constant.ChannelTypeGemini:
+		headers = http.Header{}
+		headers.Set("x-goog-api-key", key)
 	default:
 		headers = GetAuthHeader(key)
 	}
 	if channel.Type == constant.ChannelTypeOpenAI && channel.OpenAIOrganization != nil && *channel.OpenAIOrganization != "" {
 		headers.Set("OpenAI-Organization", *channel.OpenAIOrganization)
+	}
+
+	if channel.Type == constant.ChannelTypeOllama && key == "" {
+		headers.Del("Authorization") // a local server needs none
 	}
 
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
@@ -1490,9 +1468,13 @@ func UpdateChannel(c *gin.Context) {
 		}
 		keyAfter = stored.Key
 	}
-	// Update skips empty columns, but a channel that serves its upstream's list
-	// may drop the last configured model.
-	edited := model.Channel{Type: keptType, OtherSettings: channel.OtherSettings}
+	// Update skips empty columns. Only a channel explicitly told to serve its
+	// upstream's list drops its last configured model this way: an empty field
+	// alone must not open a restricted channel.
+	edited := model.Channel{Type: keptType, Models: originChannel.Models, Setting: channel.Setting, OtherSettings: channel.OtherSettings}
+	if edited.Setting == nil {
+		edited.Setting = originChannel.Setting
+	}
 	if edited.OtherSettings == "" {
 		edited.OtherSettings = originChannel.OtherSettings
 	}

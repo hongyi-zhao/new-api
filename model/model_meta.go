@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"sort"
@@ -185,6 +186,11 @@ func GetConfiguredModelChannels() (map[string][]int, error) {
 			configured[name] = append(configured[name], channel.Id)
 		}
 	}
+	for _, row := range upstreamModelRows() {
+		if !slices.Contains(configured[row.Model], row.ChannelId) {
+			configured[row.Model] = append(configured[row.Model], row.ChannelId)
+		}
+	}
 	return configured, nil
 }
 
@@ -319,7 +325,7 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 			var channels []Channel
 			// Read only routing fields. Lock channels in a consistent order, then
 			// update models and abilities in the same transaction as metadata.
-			if err := lockForUpdate(tx).Select("id", "models", "status", "group", "priority", "weight", "tag").Order("id").Find(&channels).Error; err != nil {
+			if err := lockForUpdate(tx).Select("id", "type", "models", "status", "group", "priority", "weight", "tag", "setting", "settings").Order("id").Find(&channels).Error; err != nil {
 				return err
 			}
 			for _, channel := range channels {
@@ -334,7 +340,9 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 					continue
 				}
 				channel.Models = strings.Join(remaining, ",")
-				if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Update("models", channel.Models).Error; err != nil {
+				channel.CloseEmptiedModels()
+				updates := map[string]any{"models": channel.Models, "settings": channel.OtherSettings}
+				if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Updates(updates).Error; err != nil {
 					return err
 				}
 				if err := channel.UpdateAbilities(tx); err != nil {
@@ -423,9 +431,35 @@ func GetModelConnections() ([]ModelConnection, error) {
 		Select("abilities.*, channels.type as channel_type, channels.name as channel_name").
 		Joins("JOIN channels ON abilities.channel_id = channels.id").
 		Where("abilities.enabled = ? AND channels.status = ?", true, common.ChannelStatusEnabled).
-		Order("abilities.model, abilities.channel_id").
 		Scan(&connections).Error
-	return connections, err
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int]string)
+	stored := make([]AbilityWithChannel, 0, len(connections))
+	for _, connection := range connections {
+		names[connection.ChannelId] = connection.ChannelName
+		stored = append(stored, connection.AbilityWithChannel)
+	}
+	channels, err := liveChannels()
+	if err != nil {
+		return nil, err
+	}
+	for _, channel := range channels {
+		names[channel.Id] = channel.Name
+	}
+	rows, err := withLiveModels(stored)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(rows, func(a, b AbilityWithChannel) int {
+		return cmp.Or(strings.Compare(a.Model, b.Model), a.ChannelId-b.ChannelId)
+	})
+	connections = make([]ModelConnection, 0, len(rows))
+	for _, row := range rows {
+		connections = append(connections, ModelConnection{AbilityWithChannel: row, ChannelName: names[row.ChannelId]})
+	}
+	return connections, nil
 }
 
 func normalizeLookupValues(values []string) []string {

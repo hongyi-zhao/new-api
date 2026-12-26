@@ -85,6 +85,18 @@ func PluginReadChannels(ctx context.Context, groups []string, pinnedID int) ([]C
 		}
 		byChannel[ability.ChannelId] = append(byChannel[ability.ChannelId], ability)
 	}
+	live, err := liveAbilities(groups, constant.ChannelTypeTaskPlugin)
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, rows := range live {
+		ids = slices.DeleteFunc(ids, func(other int) bool { return other == id })
+		delete(byChannel, id)
+		if len(rows) > 0 && (pinnedID == 0 || pinnedID == id) {
+			ids = append(ids, id)
+			byChannel[id] = rows
+		}
+	}
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
@@ -92,6 +104,15 @@ func PluginReadChannels(ctx context.Context, groups []string, pinnedID int) ([]C
 	var result []Channel
 	err = channels.Select("id", "type", "base_url", "setting", "settings", "group", "models", "priority", "weight").
 		Where("id IN ?", ids).Find(&result).Error
+	for i := range result {
+		if rows, ok := live[result[i].Id]; ok {
+			names := make([]string, 0, len(rows))
+			for _, row := range rows {
+				names = append(names, row.Model)
+			}
+			result[i].Models = strings.Join(lo.Uniq(names), ",")
+		}
+	}
 	return result, byChannel, err
 }
 
@@ -308,7 +329,7 @@ func identityFilterRequiresKey(filters []dto.ChannelFilter) bool {
 
 func (channel *Channel) AddAbilities(tx *gorm.DB) error {
 	models_ := strings.Split(channel.Models, ",")
-	if channel.ServesUpstreamModels() {
+	if channel.HasLiveModels() {
 		models_ = channel.GetModels() // may be empty
 	}
 	groups_ := strings.Split(channel.Group, ",")

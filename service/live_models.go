@@ -17,6 +17,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/reasoning"
+
+	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -104,9 +107,16 @@ func liveCredentialID(ch *model.Channel, key string) [32]byte {
 	if ch.HeaderOverride != nil {
 		headers = *ch.HeaderOverride
 	}
-	return sha256.Sum256([]byte(strings.Join([]string{
-		strconv.Itoa(ch.Id), strconv.Itoa(ch.Type), ch.GetBaseURL(), organization, headers, strings.TrimSpace(key),
-	}, "\x00")))
+	parts := []string{strconv.Itoa(ch.Id), strconv.Itoa(ch.Type), ch.GetBaseURL(), organization, headers, strings.TrimSpace(key)}
+	// These types configure where and how the list is read.
+	switch ch.Type {
+	case constant.ChannelTypeAdvancedCustom:
+		parts = append(parts, gjson.Get(ch.OtherSettings, "advanced_custom").Raw)
+	case constant.ChannelTypeTaskPlugin:
+		parts = append(parts, gjson.Get(lo.FromPtr(ch.Setting), "task_plugin_key").Raw,
+			gjson.Get(ch.OtherSettings, "plugin_config").Raw, gjson.Get(ch.OtherSettings, "plugin_routes").Raw)
+	}
+	return sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 }
 
 func liveNameScope(ch *model.Channel) [32]byte {
@@ -116,7 +126,7 @@ func liveNameScope(ch *model.Channel) [32]byte {
 // resolveLiveName finds the upstream model that serves name. Follow the relay's
 // chained mappings, including aliases with @ modifiers. A cycle or a model the
 // upstream does not list must never expand access.
-func resolveLiveName(name string, mapped map[string]string, upstream map[string]bool) (liveGrant, bool) {
+func resolveLiveName(channelType int, name string, mapped map[string]string, upstream map[string]bool) (liveGrant, bool) {
 	target := name
 	for range len(mapped) + 1 {
 		base := reasoning.BaseModelName(target)
@@ -128,14 +138,30 @@ func resolveLiveName(name string, mapped map[string]string, upstream map[string]
 			target = next
 			continue
 		}
-		listed, ok := upstream[target]
-		if !ok {
-			target = base
-			listed, ok = upstream[target]
+		for _, sent := range []string{target, base, upstreamModelName(channelType, target)} {
+			if listed, ok := upstream[sent]; ok {
+				return liveGrant{sent, listed}, true
+			}
 		}
-		return liveGrant{target, listed}, ok
+		return liveGrant{}, false
 	}
 	return liveGrant{}, false
+}
+
+// upstreamModelName is the listed model that answers to name: an adaptor takes
+// some switches off its end, and Ollama completes a bare name.
+func upstreamModelName(channelType int, name string) string {
+	switch {
+	case channelType == constant.ChannelTypeOllama && !strings.Contains(name, ":"):
+		return name + ":latest"
+	case channelType == constant.ChannelTypeXai && strings.HasSuffix(name, "-search"):
+		return strings.TrimSuffix(name, "-search")
+	case channelType == constant.ChannelTypeXai && strings.HasPrefix(name, "grok-3-mini"):
+		return strings.TrimSuffix(strings.TrimSuffix(name, "-high"), "-low")
+	case channelType == constant.ChannelTypeVolcEngine && strings.HasPrefix(name, "deepseek"):
+		return strings.TrimSuffix(name, "-thinking")
+	}
+	return name
 }
 
 // withNames derives the names the channel serves from the upstream's list.
@@ -164,7 +190,7 @@ func (entry liveModelEntry) withNames(ch *model.Channel) *liveModelEntry {
 		// Without a list endpoint only the administrator's word is left.
 		grant, ok := liveGrant{name, true}, entry.unlisted
 		if !ok && !malformed {
-			grant, ok = resolveLiveName(name, mapped, upstream)
+			grant, ok = resolveLiveName(ch.Type, name, mapped, upstream)
 		}
 		if !ok {
 			continue
@@ -213,11 +239,10 @@ func (catalog *LiveModelCatalog) State(ch *model.Channel, key, name string) mode
 	if entry == nil {
 		return state
 	}
-	if _, ok := entry.names[name]; ok {
-		return model.LiveModelServed
-	}
-	if _, ok := entry.names[ratio_setting.RoutingMatchModelName(name)]; ok {
-		return model.LiveModelServed
+	for _, served := range []string{name, ratio_setting.RoutingMatchModelName(name), upstreamModelName(ch.Type, name)} {
+		if _, ok := entry.names[served]; ok {
+			return model.LiveModelServed
+		}
 	}
 	return model.LiveModelAbsent
 }

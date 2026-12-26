@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,13 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
-	"github.com/QuantumNous/new-api/relay/channel/gemini"
-	"github.com/QuantumNous/new-api/relay/channel/ollama"
-	"github.com/QuantumNous/new-api/relay/channel/providerplugin"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -252,6 +244,9 @@ func collectPendingUpstreamModelChanges(channel *model.Channel, settings dto.Cha
 		settings.UpstreamModelUpdateIgnoredModels,
 		normalizeChannelModelMapping(channel),
 	)
+	if channel.ServesUpstreamModels() {
+		pendingAddModels = nil // served already; naming them would restrict the channel
+	}
 	return pendingAddModels, pendingRemoveModels, nil
 }
 
@@ -264,25 +259,6 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 		return channelUpstreamModelUpdateMinCheckIntervalSeconds
 	}
 	return interval
-}
-
-func parseOpenAIModelIDs(body []byte) ([]string, error) {
-	var result struct {
-		Data *[]OpenAIModel `json:"data"`
-	}
-	if err := common.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("invalid OpenAI Models response: %w", err)
-	}
-	if result.Data == nil {
-		return nil, fmt.Errorf("invalid OpenAI Models response: data is required")
-	}
-	ids := normalizeModelNames(lo.Map(*result.Data, func(item OpenAIModel, _ int) string {
-		return item.ID
-	}))
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("OpenAI Models response contains no valid model IDs")
-	}
-	return ids, nil
 }
 
 func sanitizeFetchModelsError(err error, key string) error {
@@ -336,244 +312,45 @@ func sanitizeAdvancedCustomRequestError(err error, key string, requestURL string
 	return errors.New(message)
 }
 
-func getFetchModelsResponseBody(method string, requestURL string, channel *model.Channel, headers http.Header) ([]byte, error) {
-	response, err := sendFetchModelsRequest(method, requestURL, channel, headers)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	return readFetchModelsResponse(response)
-}
-
-func readFetchModelsResponse(response *http.Response) ([]byte, error) {
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status code: %d", response.StatusCode)
-	}
-	return io.ReadAll(response.Body)
-}
-
-// sendFetchModelsRequest sends a model list request through the channel's
-// proxy and TLS setting. The caller closes the response body.
-func sendFetchModelsRequest(method string, requestURL string, channel *model.Channel, headers http.Header) (*http.Response, error) {
-	request, err := http.NewRequest(method, requestURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	for name, values := range headers {
-		for _, value := range values {
-			request.Header.Add(name, value)
-		}
-		if strings.EqualFold(name, "Host") {
-			request.Host = headers.Get(name)
-		}
-	}
-	setting := channel.GetSetting()
-	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
-	if err != nil {
-		return nil, err
-	}
-	return client.Do(request)
-}
-
+// fetchChannelUpstreamModelIDs lists the models of a saved or unsaved channel
+// for the administrator, with its next enabled key.
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
-	if channel.Type == constant.ChannelTypeTaskPlugin {
-		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
-		if !ok {
-			return nil, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
-		}
-		if _, ok := plugin.Meta.ModelListRoute(); ok {
-			return fetchProviderPluginUpstreamModelIDs(channel, plugin)
-		}
-		return normalizeModelNames(plugin.Meta.Models), nil
-	}
-	baseURL := constant.GetChannelBaseURL(channel.Type)
-	if channel.GetBaseURL() != "" {
-		baseURL = channel.GetBaseURL()
-	}
-
-	if channel.Type == constant.ChannelTypeOllama {
-		key := strings.TrimSpace(strings.Split(channel.Key, "\n")[0])
-		models, err := ollama.FetchOllamaModels(baseURL, key)
-		if err != nil {
-			return nil, err
-		}
-		return normalizeModelNames(lo.Map(models, func(item ollama.OllamaModel, _ int) string {
-			return item.Name
-		})), nil
-	}
-
-	if channel.Type == constant.ChannelTypeGemini {
-		key, _, apiErr := channel.GetNextEnabledKey()
-		if apiErr != nil {
-			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
-		}
-		key = strings.TrimSpace(key)
-		models, err := gemini.FetchGeminiModels(baseURL, key, channel.SettingForKey(key))
-		if err != nil {
-			return nil, err
-		}
-		return normalizeModelNames(models), nil
-	}
-
-	if constant.IsAdvancedCustomChannel(channel.Type) {
-		return fetchAdvancedCustomUpstreamModelIDs(channel, baseURL)
-	}
-
 	if channel.Type == constant.ChannelTypeCodex {
 		return service.FetchCodexChannelModels(channel)
 	}
-
-	if model.HasLiveModels(channel.Type) {
-		key, _, apiErr := channel.GetNextEnabledKey()
-		if apiErr != nil {
-			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		status, models, err := ListUpstreamModels(ctx, channel, key)
-		if err != nil {
-			return nil, sanitizeFetchModelsError(err, key)
-		}
-		if status != http.StatusOK {
-			return nil, fmt.Errorf("status code: %d", status)
-		}
-		return lo.Map(models, func(item service.LiveModel, _ int) string { return item.ID }), nil
-	}
-
-	var url string
-	switch channel.Type {
-	case constant.ChannelTypeAli:
-		url = fmt.Sprintf("%s/compatible-mode/v1/models", baseURL)
-	case constant.ChannelTypeZhipu_v4:
-		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
-			url = fmt.Sprintf("%s/models", plan.OpenAIBaseURL)
-		} else {
-			url = fmt.Sprintf("%s/api/paas/v4/models", baseURL)
-		}
-	case constant.ChannelTypeVolcEngine:
-		// 火山方舟 OpenAI 兼容 API 根路径是 /api/v3（chat/embeddings 均为
-		// {base}/api/v3/...，见 relay/channel/volcengine 的 GetRequestURL），
-		// 不存在 /v1/models 端点。原拼接会导致「获取模型列表」固定 404 失败。
-		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
-			url = fmt.Sprintf("%s/v1/models", plan.OpenAIBaseURL)
-		} else {
-			url = fmt.Sprintf("%s/api/v3/models", baseURL)
-		}
-	case constant.ChannelTypeMoonshot:
-		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
-			url = fmt.Sprintf("%s/models", plan.OpenAIBaseURL)
-		} else {
-			url = fmt.Sprintf("%s/v1/models", baseURL)
-		}
-	default:
-		url = fmt.Sprintf("%s/v1/models", baseURL)
-	}
-
-	key, _, apiErr := channel.GetNextEnabledKey()
-	if apiErr != nil {
-		return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
-	}
-	key = strings.TrimSpace(key)
-
-	headers, err := buildFetchModelsHeaders(channel, key)
-	if err != nil {
-		return nil, sanitizeFetchModelsError(err, key)
-	}
-
-	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel.WithKeyRoute(key), headers)
-	if err != nil {
-		return nil, sanitizeAdvancedCustomRequestError(err, key, url)
-	}
-
-	var result OpenAIModelsResponse
-	if err := common.Unmarshal(body, &result); err != nil {
-		return nil, err
-	}
-	ids := lo.Map(result.Data, func(item OpenAIModel, _ int) string {
-		if channel.Type == constant.ChannelTypeGemini {
-			return strings.TrimPrefix(item.ID, "models/")
-		}
-		return item.ID
-	})
-	return normalizeModelNames(ids), nil
-}
-
-func fetchAdvancedCustomUpstreamModelIDs(channel *model.Channel, baseURL string) ([]string, error) {
-	key, _, apiErr := channel.GetNextEnabledKey()
-	if apiErr != nil {
-		return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
-	}
-	key = strings.TrimSpace(key)
-
-	info := &relaycommon.RelayInfo{
-		RelayFormat:    types.RelayFormatOpenAI,
-		RelayMode:      relayconstant.RelayModeUnknown,
-		RequestURLPath: dto.AdvancedCustomModelListPath,
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelType:          channel.Type,
-			ChannelBaseUrl:       baseURL,
-			ApiKey:               key,
-			ChannelOtherSettings: channel.GetOtherSettings(),
-		},
-	}
-
-	adaptor := &advancedcustom.Adaptor{}
-	url, headers, err := adaptor.BuildModelListRequest(info)
-	if err != nil {
-		return nil, sanitizeFetchModelsError(err, key)
-	}
-	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
-		return nil, sanitizeFetchModelsError(err, key)
-	}
-
-	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel.WithKeyRoute(key), headers)
-	if err != nil {
-		return nil, sanitizeFetchModelsError(err, key)
-	}
-	return parseOpenAIModelIDs(body)
-}
-
-// fetchProviderPluginUpstreamModelIDs lists the models of a channel through
-// its plugin's /v1/models relay route, as on an Advanced Custom channel. A
-// route with the plugin converter answers in the vendor's format and
-// convertResponse turns the reply into an OpenAI model list, chaining more
-// pages when the vendor pages it.
-func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugin.LoadedPlugin) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	key, err := service.PluginModelListKey(ctx, channel, plugin)
+	var key string
+	if channel.Type == constant.ChannelTypeTaskPlugin {
+		plugin, ok := service.PluginOfChannel(channel)
+		if !ok {
+			return nil, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
+		}
+		if !channel.HasLiveModels() {
+			return normalizeModelNames(plugin.Meta.Models), nil
+		}
+		var err error
+		if key, err = service.PluginModelListKey(ctx, channel, plugin); err != nil {
+			return nil, err
+		}
+	} else {
+		var apiErr *types.NewAPIError
+		if key, _, apiErr = channel.GetNextEnabledKey(); apiErr != nil {
+			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
+		}
+	}
+	status, models, err := listUpstreamModels(ctx, channel, key, false)
 	if err != nil {
 		return nil, err
 	}
-	settings := channel.GetOtherSettings()
-	settings.AdvancedCustom = plugin.Meta.ChannelRelayConfig(plugin.ChannelConfigFor(settings.PluginConfig), settings.PluginRoutes)
-	info := &relaycommon.RelayInfo{
-		RelayFormat:    types.RelayFormatOpenAI,
-		RelayMode:      relayconstant.RelayModeUnknown,
-		RequestURLPath: dto.AdvancedCustomModelListPath,
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelType:          channel.Type,
-			ChannelId:            channel.Id,
-			ChannelIsMultiKey:    channel.ChannelInfo.IsMultiKey,
-			ChannelMultiKeyIndex: pluginKeyIndex(channel, key),
-			ChannelBaseUrl:       channel.GetBaseURL(),
-			ApiKey:               key,
-			ChannelSetting:       channel.SettingForKey(key),
-			ChannelOtherSettings: settings,
-		},
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("status code: %d", status)
 	}
-	body, err := providerplugin.FetchModelList(ctx, plugin, info, providerplugin.ManagementClient{
-		Override: func(headers http.Header, apiKey string) error {
-			return applyFetchModelsHeaderOverrides(channel, apiKey, headers)
-		},
-		Send: func(request *http.Request) (*http.Response, error) {
-			return sendChannelRequest(channel.WithKeyRoute(key), request)
-		},
-	})
-	if err != nil {
-		return nil, sanitizeFetchModelsError(err, key)
+	ids := lo.Map(models, func(item service.LiveModel, _ int) string { return item.ID })
+	if len(ids) == 0 && (channel.Type == constant.ChannelTypeTaskPlugin || constant.IsAdvancedCustomChannel(channel.Type)) {
+		return nil, errors.New("OpenAI Models response contains no valid model IDs")
 	}
-	return parseOpenAIModelIDs(body)
+	return ids, nil
 }
 
 // pluginKeyIndex is the index of the key line key among the channel's keys,
@@ -600,12 +377,12 @@ func sendChannelRequest(channel *model.Channel, request *http.Request) (*http.Re
 
 func updateChannelUpstreamModelSettings(channel *model.Channel, settings dto.ChannelOtherSettings, updateModels bool) error {
 	channel.SetOtherSettings(settings)
-	updates := map[string]any{
-		"settings": channel.OtherSettings,
-	}
+	updates := map[string]any{}
 	if updateModels {
+		channel.CloseEmptiedModels()
 		updates["models"] = channel.Models
 	}
+	updates["settings"] = channel.OtherSettings
 	return model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Updates(updates).Error
 }
 

@@ -28,6 +28,18 @@ const MaxBalanceResponseBytes = 1 << 20
 type ManagementClient struct {
 	Override func(header http.Header, apiKey string) error
 	Send     func(request *http.Request) (*http.Response, error)
+	// ReadOnly leaves a rejected credential to its refresh task instead of
+	// storing a new one.
+	ReadOnly bool
+}
+
+// StatusError is an answer of the upstream that is no model list.
+type StatusError struct {
+	Status int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("status code: %d", e.Status)
 }
 
 // managementAdaptor is an adaptor for the management requests of the
@@ -107,7 +119,7 @@ func FetchModelList(ctx context.Context, plugin *jsplugin.LoadedPlugin, info *re
 		if err != nil {
 			return nil, err
 		}
-		canRenew := a.canRenew() && !renewed
+		canRenew := a.canRenew() && !renewed && (a.credential == nil || !client.ReadOnly)
 		if resp.StatusCode == http.StatusUnauthorized && canRenew {
 			renewed = true
 			if err = a.renewManagement(ctx, info); err != nil {
@@ -117,7 +129,7 @@ func FetchModelList(ctx context.Context, plugin *jsplugin.LoadedPlugin, info *re
 		}
 		if !converted {
 			if resp.StatusCode != http.StatusOK {
-				return nil, fmt.Errorf("status code: %d", resp.StatusCode)
+				return nil, &StatusError{resp.StatusCode}
 			}
 			return raw, nil
 		}
@@ -142,7 +154,7 @@ func FetchModelList(ctx context.Context, plugin *jsplugin.LoadedPlugin, info *re
 			}
 			continue
 		case resp.StatusCode < 200 || resp.StatusCode >= 300:
-			return nil, fmt.Errorf("status code: %d", resp.StatusCode)
+			return nil, &StatusError{resp.StatusCode}
 		case err != nil:
 			return nil, err
 		}

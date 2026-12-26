@@ -1395,6 +1395,10 @@ func TestModelDeletionDatabaseMatrix(t *testing.T) {
 						var after model.Channel
 						require.NoError(t, db.First(&after, original.Id).Error)
 						original.Models = []string{name + "-keep", "prefix-" + name, "", strings.ToUpper(name)}[i]
+						if original.Models == "" {
+							// An emptied restriction must not open the channel.
+							original.OtherSettings = `{"serve_upstream_models":false}`
+						}
 						assert.Equal(t, original, after, "only the model list changes")
 					}
 					var abilities []model.Ability

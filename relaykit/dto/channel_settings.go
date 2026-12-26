@@ -145,8 +145,9 @@ type ChannelOtherSettings struct {
 	// the native /api/chat protocol.
 	OllamaOpenAIChat bool `json:"ollama_openai_chat,omitempty"`
 	// ServeUpstreamModels adds every model the upstream currently lists to the
-	// configured ones, on channel types that keep a live model list.
-	ServeUpstreamModels bool `json:"serve_upstream_models,omitempty"`
+	// configured ones, on channels that keep a live model list. Unset, a channel
+	// without configured models serves the whole list and others only theirs.
+	ServeUpstreamModels *bool `json:"serve_upstream_models,omitempty"`
 	// ToolLossPolicy is a channel-level opt-in for request-phase conversion
 	// rejection. Empty follows the default allow policy. Accepted values:
 	// "", "allow", "safe", "strict".

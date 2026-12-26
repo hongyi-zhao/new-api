@@ -31,14 +31,14 @@ func TestDispatchAdaptorInit(t *testing.T) {
 			apiKey:      "sk-xxxxxxxxxxxxxxxx",
 			baseURL:     constant.ChannelBaseURLs[constant.ChannelTypeTencent],
 			wantTC3:     false,
-			wantBaseURL: tokenHubBaseURL,
+			wantBaseURL: TokenHubBaseURL,
 		},
 		{
 			name:        "tokenhub key with empty base url rewrites to tokenhub",
 			apiKey:      "sk-xxxxxxxxxxxxxxxx",
 			baseURL:     "",
 			wantTC3:     false,
-			wantBaseURL: tokenHubBaseURL,
+			wantBaseURL: TokenHubBaseURL,
 		},
 		{
 			name:        "tokenhub key with custom base url is preserved",

@@ -307,6 +307,42 @@ func TestCodexCatalogNamesFollowMappingAndSwitch(t *testing.T) {
 	require.Empty(t, liveModels.Published(ch, ch.Key), "a malformed mapping never expands access")
 }
 
+// Some adaptors take a switch off the name before they ask the upstream.
+func TestCodexCatalogJudgesTheNameAnAdaptorSends(t *testing.T) {
+	setupChannelSelectAutoGroupsTest(t)
+	useLiveModels(t, nil)
+	for channelType, tc := range map[int]struct{ listed, served, absent string }{
+		constant.ChannelTypeXai:        {"grok-4", "grok-4-search", "grok-5-search"},
+		constant.ChannelTypeVolcEngine: {"deepseek-v3", "deepseek-v3-thinking", "doubao-thinking"},
+		constant.ChannelTypeOllama:     {"llama:latest", "llama", "qwen"},
+	} {
+		for _, configured := range []string{"", tc.served + "," + tc.absent} {
+			ch := &model.Channel{Id: channelType, Type: channelType, Status: common.ChannelStatusEnabled, Key: "a", Models: configured}
+			liveModels.record(ch, ch.Key, 200, []LiveModel{{tc.listed, true}}, nil, time.Now())
+			require.True(t, liveModelServed(ch, tc.served), tc.served)
+			require.False(t, liveModelServed(ch, tc.absent), tc.absent)
+			want := []string{tc.listed}
+			if configured != "" {
+				want = []string{tc.served}
+			}
+			require.Equal(t, want, liveModels.Published(ch, ch.Key))
+		}
+	}
+}
+
+func TestCodexCatalogStartsOverWhenTheListRouteChanges(t *testing.T) {
+	setupChannelSelectAutoGroupsTest(t)
+	useLiveModels(t, nil)
+	custom := &model.Channel{Id: 60, Type: constant.ChannelTypeAdvancedCustom, Key: "a", Status: common.ChannelStatusEnabled, OtherSettings: `{"advanced_custom":{"advanced_routes":[1]}}`}
+	liveModels.record(custom, custom.Key, 200, []LiveModel{{"x", true}}, nil, time.Now())
+	custom.OtherSettings = `{"upstream_model_update_last_check_time":5,"advanced_custom":{"advanced_routes":[1]}}`
+	_, known := liveModels.entries[liveCredentialID(custom, custom.Key)]
+	require.True(t, known, "other settings do not matter")
+	custom.OtherSettings = `{"advanced_custom":{"advanced_routes":[2]}}`
+	_, known = liveModels.entries[liveCredentialID(custom, custom.Key)]
+	require.False(t, known)
+}
+
 func TestCodexCatalogCoalescesFetches(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	var calls atomic.Int32

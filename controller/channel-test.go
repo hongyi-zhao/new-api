@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +101,25 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 	return rootUser.Id, nil
 }
 
+// upstreamTestModel picks a model for a channel that names none: the first one
+// its upstream lists that looks like a chat model.
+func upstreamTestModel(channel *model.Channel) (string, error) {
+	names, err := fetchChannelUpstreamModelIDs(channel)
+	if err != nil {
+		return "", err
+	}
+	if len(names) == 0 {
+		return "", errors.New("the upstream lists no models")
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc([]string{"image", "dall-e", "imagen", "video", "veo", "sora", "audio", "tts", "speech", "whisper", "transcribe", "realtime", "moderation", "embed", "rerank"},
+			func(kind string) bool { return strings.Contains(strings.ToLower(name), kind) }) {
+			return name, nil
+		}
+	}
+	return names[0], nil
+}
+
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -137,8 +157,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			if len(models) > 0 {
 				testModel = strings.TrimSpace(models[0])
 			}
-			if testModel == "" && channel.ServesUpstreamModels() {
-				return testResult{localErr: errors.New("this channel serves the models its upstream lists; choose a test model first")}
+			if testModel == "" && channel.HasLiveModels() {
+				var err error
+				if testModel, err = upstreamTestModel(channel); err != nil {
+					return testResult{localErr: fmt.Errorf("no model to test: %w", err)}
+				}
 			}
 			if testModel == "" {
 				testModel = "gpt-4o-mini"

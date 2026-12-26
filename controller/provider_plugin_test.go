@@ -714,6 +714,17 @@ func TestFetchModelsOfAProviderChannel(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"credential-a"}, models)
 	})
+	t.Run("the live list leaves an expiring credential to its refresh task", func(t *testing.T) {
+		line := expiring(t, "fetch-refresh")
+		channel := insertPluginChannel(t, "fetch-refresh", upstream.URL, line, false)
+		status, models, err := ListUpstreamModels(context.Background(), channel, line)
+		require.Error(t, err)
+		assert.Equal(t, http.StatusUnauthorized, status)
+		assert.Empty(t, models)
+		stored, err := model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+		assert.Equal(t, line, stored.Key)
+	})
 	t.Run("a converted route goes out as a relay request with a static key", func(t *testing.T) {
 		channel := insertPluginChannel(t, "fetch-converted", upstream.URL, "sk-static", false)
 		models, err := fetchChannelUpstreamModelIDs(channel)

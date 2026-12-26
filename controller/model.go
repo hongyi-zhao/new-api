@@ -117,9 +117,26 @@ func init() {
 			}
 		}
 	}
-	openAIModels = lo.UniqBy(openAIModels, func(m dto.OpenAIModels) string {
+	// Only types without a live list are offered built-in names, and only as
+	// suggestions for the channel form.
+	suggested := make(map[string]bool)
+	for i := 1; i < constant.ChannelTypeDummy; i++ {
+		if i == constant.ChannelTypeTaskPlugin || i == constant.ChannelTypeAIProxyLibrary || model.HasLiveModels(i) {
+			continue
+		}
+		apiType, _ := common.ChannelType2APIType(i)
+		adaptor := relay.GetAdaptor(apiType)
+		adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: i}})
+		for _, name := range adaptor.GetModelList() {
+			suggested[name] = true
+		}
+	}
+	for name := range constant.MidjourneyModel2Action {
+		suggested[name] = true
+	}
+	openAIModels = lo.Filter(lo.UniqBy(openAIModels, func(m dto.OpenAIModels) string {
 		return m.Id
-	})
+	}), func(m dto.OpenAIModels, _ int) bool { return suggested[m.Id] })
 }
 
 // channelTypePluginModels lists the models of every plugin declaring a

@@ -48,7 +48,7 @@ func TestParseOpenAIModelIDsStrictResponseContract(t *testing.T) {
 		{name: "malformed JSON", body: `{"data":`, wantError: "invalid OpenAI Models response"},
 		{name: "missing data", body: `{"object":"list"}`, wantError: "data is required"},
 		{name: "null data", body: `{"data":null}`, wantError: "data is required"},
-		{name: "empty data", body: `{"data":[]}`, wantError: "no valid model IDs"},
+		{name: "empty data", body: `{"data":[]}`, want: []string{}},
 		{name: "all IDs empty", body: `{"data":[{"id":""},{"id":"   "}]}`, wantError: "no valid model IDs"},
 		{
 			name: "filters empty IDs and normalizes valid IDs",
@@ -59,7 +59,7 @@ func TestParseOpenAIModelIDsStrictResponseContract(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			models, err := parseOpenAIModelIDs([]byte(test.body))
+			models, _, err := parseModelIDPage([]byte(test.body))
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, models)
@@ -180,7 +180,7 @@ func TestFetchAdvancedCustomModelsRedactsQueryKeyFromTransportErrors(t *testing.
 	require.EqualError(t, queryError, "dial [REDACTED]: connection refused")
 }
 
-func TestFetchOrdinaryOpenAIModelsKeepsExistingEmptyDataBehavior(t *testing.T) {
+func TestFetchOrdinaryOpenAIModelsRejectsAnAnswerWithoutAList(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"object":"list"}`))
 	}))
@@ -193,8 +193,8 @@ func TestFetchOrdinaryOpenAIModelsKeepsExistingEmptyDataBehavior(t *testing.T) {
 		BaseURL: &baseURL,
 	}
 	models, err := fetchChannelUpstreamModelIDs(channel)
-	require.NoError(t, err)
-	require.Empty(t, models)
+	require.ErrorContains(t, err, "data is required", "it must not read as an upstream without models")
+	require.Nil(t, models)
 }
 
 func TestFetchModelsAdvancedCustomCreatePreview(t *testing.T) {

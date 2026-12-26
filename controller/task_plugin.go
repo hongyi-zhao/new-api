@@ -985,6 +985,7 @@ func GetTaskPluginOptions(c *gin.Context) {
 			} else {
 				_, _, hasIcon = plugins.Icon(meta.Key)
 			}
+			_, hasModelList := loaded.Meta.ModelListRoute()
 			option := gin.H{
 				"key":             meta.Key,
 				"name":            meta.Name,
@@ -1002,6 +1003,7 @@ func GetTaskPluginOptions(c *gin.Context) {
 				"configSchema":    meta.ConfigSchema,
 				"task":            parts.Task,
 				"provider":        parts.Provider,
+				"modelList":       parts.Provider && hasModelList,
 				"transform":       parts.Transform,
 				"transform_hooks": parts.TransformHooks,
 				"samples":         append([]jsplugin.Sample{}, meta.Samples...),

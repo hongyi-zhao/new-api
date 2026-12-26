@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
@@ -33,25 +34,72 @@ type LiveModelCatalog interface {
 var LiveModels LiveModelCatalog
 
 // liveModelTypes are the channel types whose upstream lists its models per
-// credential. Every other type keeps serving its configured models.
-var liveModelTypes = []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAnthropic, constant.ChannelTypeCodex}
+// credential, in MODEL_FETCHABLE_TYPES of the web form too. A task plugin
+// channel joins them when its plugin has a model list route. Every other type
+// keeps serving its configured models.
+var liveModelTypes = []int{
+	constant.ChannelTypeOpenAI, constant.ChannelTypeOllama, constant.ChannelTypeAnthropic, constant.ChannelTypeAli,
+	constant.ChannelTypeOpenRouter, constant.ChannelTypeTencent, constant.ChannelTypeGemini, constant.ChannelTypeMoonshot,
+	constant.ChannelTypeZhipu_v4, constant.ChannelTypePerplexity, constant.ChannelTypeLingYiWanWu, constant.ChannelTypeCohere,
+	constant.ChannelTypeMiniMax, constant.ChannelTypeSiliconFlow, constant.ChannelTypeMistral, constant.ChannelTypeDeepSeek,
+	constant.ChannelTypeVolcEngine, constant.ChannelTypeXinference, constant.ChannelTypeXai, constant.ChannelTypeCodex,
+	constant.ChannelTypeAdvancedCustom, constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI, constant.ChannelTypeVLLM,
+	constant.ChannelTypeSGLang,
+}
 
 func HasLiveModels(channelType int) bool {
 	return slices.Contains(liveModelTypes, channelType)
 }
 
-func (ch *Channel) usesLiveModels() bool {
-	return LiveModels != nil && HasLiveModels(ch.Type)
-}
-
-// ServesUpstreamModels reports the per-channel switch that adds every model
-// the upstream lists to the configured ones. Reading it never repairs settings.
-func (ch *Channel) ServesUpstreamModels() bool {
-	if !HasLiveModels(ch.Type) || !strings.Contains(ch.OtherSettings, "serve_upstream_models") {
+// HasLiveModels reports a channel whose models come from its upstream's list.
+func (ch *Channel) HasLiveModels() bool {
+	if ch.Type != constant.ChannelTypeTaskPlugin {
+		return HasLiveModels(ch.Type)
+	}
+	var setting dto.ChannelSettings
+	if ch.Setting == nil || common.UnmarshalJsonStr(*ch.Setting, &setting) != nil {
 		return false
 	}
+	plugin, ok := jsplugin.DefaultRegistry.Get(setting.TaskPluginKey)
+	if ok {
+		_, ok = plugin.Meta.ModelListRoute()
+	}
+	return ok
+}
+
+func (ch *Channel) usesLiveModels() bool {
+	return LiveModels != nil && ch.HasLiveModels()
+}
+
+// ServesUpstreamModels reports whether the channel serves every model its
+// upstream lists: when told so, or when it is told nothing and names no model.
+// Reading it never repairs settings.
+func (ch *Channel) ServesUpstreamModels() bool {
 	var settings dto.ChannelOtherSettings
-	return common.UnmarshalJsonStr(ch.OtherSettings, &settings) == nil && settings.ServeUpstreamModels
+	if !ch.HasLiveModels() || ch.OtherSettings != "" && common.UnmarshalJsonStr(ch.OtherSettings, &settings) != nil {
+		return false
+	}
+	if settings.ServeUpstreamModels != nil {
+		return *settings.ServeUpstreamModels
+	}
+	return ch.namesNoModel()
+}
+
+func (ch *Channel) namesNoModel() bool {
+	return strings.Trim(ch.Models, ", ") == ""
+}
+
+// CloseEmptiedModels keeps a restriction that lost its last model from opening
+// the channel to everything its upstream lists.
+func (ch *Channel) CloseEmptiedModels() {
+	var settings dto.ChannelOtherSettings
+	if !ch.namesNoModel() || !ch.HasLiveModels() || ch.OtherSettings != "" && common.UnmarshalJsonStr(ch.OtherSettings, &settings) != nil {
+		return
+	}
+	if settings.ServeUpstreamModels == nil {
+		settings.ServeUpstreamModels = new(false)
+		ch.SetOtherSettings(settings)
+	}
 }
 
 // UsableKeys lists the credentials that may serve requests.
@@ -118,8 +166,9 @@ func (ch *Channel) publishedModels() []string {
 // GetLiveModelChannels reads the enabled channels whose lists are kept live.
 func GetLiveModelChannels() ([]*Channel, error) {
 	var channels []*Channel
-	err := DB.Where("type IN ? AND status = ?", liveModelTypes, common.ChannelStatusEnabled).Order("id").Find(&channels).Error
-	return channels, err
+	err := DB.Where("type IN ? AND status = ?", append(slices.Clone(liveModelTypes), constant.ChannelTypeTaskPlugin), common.ChannelStatusEnabled).
+		Order("id").Find(&channels).Error
+	return slices.DeleteFunc(channels, func(ch *Channel) bool { return !ch.HasLiveModels() }), err
 }
 
 func liveChannels() ([]*Channel, error) {
@@ -130,7 +179,7 @@ func liveChannels() ([]*Channel, error) {
 	defer channelSyncLock.RUnlock()
 	var channels []*Channel
 	for _, ch := range channelsIDM {
-		if HasLiveModels(ch.Type) && ch.Status == common.ChannelStatusEnabled {
+		if ch.Status == common.ChannelStatusEnabled && ch.HasLiveModels() {
 			channels = append(channels, ch)
 		}
 	}
@@ -218,7 +267,7 @@ func withLiveModels(stored []AbilityWithChannel) ([]AbilityWithChannel, error) {
 	if err != nil {
 		return nil, err
 	}
-	published := make(map[int]map[string]bool, len(channels))
+	published := make(map[int]map[string]bool, len(channels)) // a channel not in it is gone, or has no list
 	for _, ch := range channels {
 		names := map[string]bool{}
 		for _, name := range ch.publishedModels() {
@@ -229,7 +278,8 @@ func withLiveModels(stored []AbilityWithChannel) ([]AbilityWithChannel, error) {
 	rows := make([]AbilityWithChannel, 0, len(stored))
 	seen := make(map[Ability]bool)
 	for _, row := range stored {
-		if HasLiveModels(row.ChannelType) && !published[row.ChannelId][row.Model] {
+		names, live := published[row.ChannelId]
+		if (live || HasLiveModels(row.ChannelType)) && !names[row.Model] {
 			continue
 		}
 		rows = append(rows, row)
@@ -250,6 +300,33 @@ func withLiveModels(stored []AbilityWithChannel) ([]AbilityWithChannel, error) {
 		}
 	}
 	return rows, nil
+}
+
+// liveAbilities are the models the live channels of one type publish in groups.
+func liveAbilities(groups []string, channelType int) (map[int][]Ability, error) {
+	if LiveModels == nil {
+		return nil, nil
+	}
+	channels, err := liveChannels()
+	if err != nil {
+		return nil, err
+	}
+	abilities := make(map[int][]Ability)
+	for _, ch := range channels {
+		if ch.Type != channelType {
+			continue
+		}
+		abilities[ch.Id] = nil
+		for _, group := range ch.GetGroups() {
+			if !slices.Contains(groups, group) {
+				continue
+			}
+			for _, name := range ch.publishedModels() {
+				abilities[ch.Id] = append(abilities[ch.Id], ch.liveAbility(group, name))
+			}
+		}
+	}
+	return abilities, nil
 }
 
 // upstreamModelRows are the rows withLiveModels adds to the stored ones, those

@@ -114,7 +114,7 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 	}
 
 	var channels []Channel
-	err := DB.Select("id", "type", "models", "model_mapping").
+	err := DB.Select("id", "type", "models", "model_mapping", "setting", "settings").
 		Where("status = ?", common.ChannelStatusEnabled).
 		Find(&channels).Error
 	if err != nil {
@@ -142,7 +142,7 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			if mapped == "" {
 				continue
 			}
-			if _, exposed := inModels[alias]; !exposed {
+			if _, exposed := inModels[alias]; !exposed && !channel.ServesUpstreamModels() {
 				continue
 			}
 			if _, declared := generation.CanonicalModel(alias); declared {
