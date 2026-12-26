@@ -331,16 +331,18 @@ func TestCodexCatalogJudgesTheNameAnAdaptorSends(t *testing.T) {
 }
 
 func TestCodexCatalogStartsOverWhenTheListRouteChanges(t *testing.T) {
-	setupChannelSelectAutoGroupsTest(t)
-	useLiveModels(t, nil)
-	custom := &model.Channel{Id: 60, Type: constant.ChannelTypeAdvancedCustom, Key: "a", Status: common.ChannelStatusEnabled, OtherSettings: `{"advanced_custom":{"advanced_routes":[1]}}`}
-	liveModels.record(custom, custom.Key, 200, []LiveModel{{"x", true}}, nil, time.Now())
-	custom.OtherSettings = `{"upstream_model_update_last_check_time":5,"advanced_custom":{"advanced_routes":[1]}}`
-	_, known := liveModels.entries[liveCredentialID(custom, custom.Key)]
-	require.True(t, known, "other settings do not matter")
-	custom.OtherSettings = `{"advanced_custom":{"advanced_routes":[2]}}`
-	_, known = liveModels.entries[liveCredentialID(custom, custom.Key)]
-	require.False(t, known)
+	for _, channelType := range []int{constant.ChannelTypeAdvancedCustom, constant.ChannelTypeVLLM, constant.ChannelTypeSGLang} {
+		setupChannelSelectAutoGroupsTest(t)
+		useLiveModels(t, nil)
+		custom := &model.Channel{Id: 60, Type: channelType, Key: "a", Status: common.ChannelStatusEnabled, OtherSettings: `{"advanced_custom":{"advanced_routes":[1]}}`}
+		liveModels.record(custom, custom.Key, 200, []LiveModel{{"x", true}}, nil, time.Now())
+		custom.OtherSettings = `{"upstream_model_update_last_check_time":5,"advanced_custom":{"advanced_routes":[1]}}`
+		_, known := liveModels.entries[liveCredentialID(custom, custom.Key)]
+		require.True(t, known, "other settings do not matter")
+		custom.OtherSettings = `{"advanced_custom":{"advanced_routes":[2]}}`
+		_, known = liveModels.entries[liveCredentialID(custom, custom.Key)]
+		require.False(t, known)
+	}
 }
 
 func TestCodexCatalogCoalescesFetches(t *testing.T) {

@@ -110,7 +110,7 @@ func liveCredentialID(ch *model.Channel, key string) [32]byte {
 	parts := []string{strconv.Itoa(ch.Id), strconv.Itoa(ch.Type), ch.GetBaseURL(), organization, headers, strings.TrimSpace(key)}
 	// These types configure where and how the list is read.
 	switch ch.Type {
-	case constant.ChannelTypeAdvancedCustom:
+	case constant.ChannelTypeAdvancedCustom, constant.ChannelTypeVLLM, constant.ChannelTypeSGLang:
 		parts = append(parts, gjson.Get(ch.OtherSettings, "advanced_custom").Raw)
 	case constant.ChannelTypeTaskPlugin:
 		parts = append(parts, gjson.Get(lo.FromPtr(ch.Setting), "task_plugin_key").Raw,
