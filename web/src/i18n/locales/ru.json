@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "Недопустимые настройки выбора канала",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Предоставлять все модели, которые вышестоящий сервис перечисляет для каждого ключа, с обновлением примерно раз в минуту. Список моделей можно оставить пустым. Для проверки канала укажите тестовую модель.",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "Предоставлять все модели, которые вышестоящий сервис перечисляет для каждого ключа, с обновлением примерно раз в минуту. Список моделей можно оставить пустым. Отключите, чтобы предоставлять только выбранные выше модели.",
     "Preferred channel first": "Предпочтительный канал первым",
     "Drain in order": "По очереди до исчерпания",
     "Highest remaining percentage": "Наибольший процент остатка",

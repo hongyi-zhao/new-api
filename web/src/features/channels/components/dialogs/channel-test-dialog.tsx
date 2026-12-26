@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   ColumnDef,
   RowSelectionState,
@@ -80,10 +80,14 @@ import {
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { updateChannel } from '../../api'
+import { fetchUpstreamModels, updateChannel } from '../../api'
 import { CHANNEL_TYPE_TASK_PLUGIN } from '../../constants'
-import { useTaskPluginOption } from '../../hooks/use-task-plugin-option'
+import {
+  useChannelModelFetchable,
+  useTaskPluginOption,
+} from '../../hooks/use-task-plugin-option'
 import {
   channelsQueryKeys,
   formatResponseTime,
@@ -473,13 +477,25 @@ function ChannelTestDialogContent({
   const modelsValue = currentRow.models
   const defaultTestModel = currentRow.test_model?.trim()
 
-  const baseModels = useMemo(() => {
-    if (!modelsValue) return []
-    return modelsValue
-      .split(',')
-      .map((model) => model.trim())
-      .filter(Boolean)
-  }, [modelsValue])
+  // A channel that names no model serves what its upstream lists.
+  const followsUpstream =
+    useChannelModelFetchable(currentRow) && !modelsValue.trim()
+  const { data: upstreamModels } = useQuery({
+    queryKey: ['channel_upstream_models', currentRow.id],
+    queryFn: async () =>
+      requireServerSuccess(await fetchUpstreamModels(currentRow.id)).data ?? [],
+    enabled: open && followsUpstream,
+  })
+  const baseModels = useMemo(
+    () =>
+      followsUpstream
+        ? (upstreamModels ?? [])
+        : modelsValue
+            .split(',')
+            .map((model) => model.trim())
+            .filter(Boolean),
+    [followsUpstream, modelsValue, upstreamModels]
+  )
 
   const models = useMemo(
     () => baseModels.filter((model) => !removedModels.has(model)),
@@ -1098,7 +1114,7 @@ function ChannelTestDialogContent({
                           })}
                         </Button>
                       )}
-                      {failedModels.length > 0 && (
+                      {failedModels.length > 0 && !followsUpstream && (
                         <Button
                           variant='outline'
                           size='sm'

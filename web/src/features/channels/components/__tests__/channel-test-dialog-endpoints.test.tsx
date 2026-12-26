@@ -50,7 +50,7 @@ function OpenDialog(props: { channel: Channel }) {
   return <ChannelTestDialog open onOpenChange={() => {}} />
 }
 
-function channel(type: number, setting = '') {
+function channel(type: number, setting = '', models = 'model-a') {
   return channelSchema.parse({
     id: 9,
     name: 'Test channel',
@@ -61,7 +61,7 @@ function channel(type: number, setting = '') {
     test_time: 0,
     response_time: 0,
     balance_updated_time: 0,
-    models: 'model-a',
+    models,
     setting,
   })
 }
@@ -129,4 +129,23 @@ test('a built-in channel offers every endpoint', async () => {
   expect(options).toHaveLength(9)
   expect(options).toContain('OpenAI (/v1/chat/completions)')
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
+})
+
+test('a channel that names no model tests the models its upstream lists', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: { success: true, data: ['upstream-a', 'upstream-b'] },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(14, '', '')} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  expect(await screen.findByText('upstream-a')).toBeInTheDocument()
+  expect(screen.getByText('upstream-b')).toBeInTheDocument()
+  expect(vi.mocked(api.get).mock.calls[0]?.[0]).toBe(
+    '/api/channel/fetch_models/9'
+  )
 })

@@ -109,6 +109,8 @@ export type TaskPluginOption = {
   task?: boolean
   /** The plugin serves relay routes. */
   provider?: boolean
+  /** The plugin reads the upstream's model list, so its own names count little. */
+  modelList?: boolean
   /** The plugin logs in to get its credentials; task-only plugins can too. */
   login?: boolean
   refresh?: boolean

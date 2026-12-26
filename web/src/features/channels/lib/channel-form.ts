@@ -28,7 +28,6 @@ import {
   CHANNEL_STATUS,
   ERROR_MESSAGES,
   FIELD_PASSTHROUGH_TYPES,
-  LIVE_MODEL_TYPES,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
@@ -203,18 +202,43 @@ function addRequiredIssue(
   })
 }
 
-/** Whether the channel serves every model its upstream lists. */
-export function servesUpstreamModels(data: {
+type ModelChoice = {
   type: number
+  models: string
+  advanced_custom?: string
   serve_upstream_models?: boolean
-}): boolean {
-  return LIVE_MODEL_TYPES.has(data.type) && data.serve_upstream_models === true
 }
 
-function requireModels(
-  data: { type: number; models: string; serve_upstream_models?: boolean },
-  ctx: z.RefinementCtx
-): void {
+/**
+ * Whether the gateway keeps the channel's model list live. A plugin without a
+ * model list has `serve_upstream_models` set to false when it is selected.
+ */
+export function hasLiveModelList(
+  data: Pick<ModelChoice, 'type' | 'advanced_custom'>
+): boolean {
+  if (data.type === CHANNEL_TYPE_ADVANCED_CUSTOM) {
+    return hasValidAdvancedCustomModelListRoute(
+      parseAdvancedCustomConfig(data.advanced_custom)
+    )
+  }
+  return (
+    data.type === CHANNEL_TYPE_TASK_PLUGIN ||
+    MODEL_FETCHABLE_TYPES.has(data.type)
+  )
+}
+
+/**
+ * Whether the channel serves every model its upstream lists. As on the server,
+ * a channel that is told nothing does so while it names no model itself.
+ */
+export function servesUpstreamModels(data: ModelChoice): boolean {
+  return (
+    hasLiveModelList(data) &&
+    (data.serve_upstream_models ?? !data.models.trim())
+  )
+}
+
+function requireModels(data: ModelChoice, ctx: z.RefinementCtx): void {
   if (!data.models && !servesUpstreamModels(data)) {
     addRequiredIssue(ctx, 'models', ERROR_MESSAGES.REQUIRED_MODELS)
   }
@@ -312,7 +336,7 @@ export const channelFormSchema = z
     claude_beta_query: z.boolean().optional(), // Anthropic: beta query passthrough
     ollama_openai_chat: z.boolean().optional(), // Ollama: OpenAI-compatible /v1/chat/completions instead of native /api/chat
     disable_task_polling_sleep: z.boolean().optional(),
-    serve_upstream_models: z.boolean().optional(), // Types with live model lists
+    serve_upstream_models: z.boolean().optional(), // Unset follows the model list
     // Upstream model update settings (stored in settings JSON)
     upstream_model_update_check_enabled: z.boolean().optional(),
     upstream_model_update_auto_sync_enabled: z.boolean().optional(),
@@ -527,7 +551,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   claude_beta_query: false,
   ollama_openai_chat: false,
   disable_task_polling_sleep: false,
-  serve_upstream_models: false,
+  serve_upstream_models: undefined,
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
@@ -616,7 +640,7 @@ export function transformChannelToFormDefaults(
   let claudeBetaQuery = false
   let ollamaOpenAIChat = false
   let disableTaskPollingSleep = false
-  let serveUpstreamModels = false
+  let serveUpstreamModels: boolean | undefined
   let upstreamModelUpdateCheckEnabled = false
   let upstreamModelUpdateAutoSyncEnabled = false
   let upstreamModelUpdateIgnoredModels = ''
@@ -644,7 +668,9 @@ export function transformChannelToFormDefaults(
       claudeBetaQuery = parsed.claude_beta_query === true
       ollamaOpenAIChat = parsed.ollama_openai_chat === true
       disableTaskPollingSleep = parsed.disable_task_polling_sleep === true
-      serveUpstreamModels = parsed.serve_upstream_models === true
+      if (typeof parsed.serve_upstream_models === 'boolean') {
+        serveUpstreamModels = parsed.serve_upstream_models
+      }
       upstreamModelUpdateCheckEnabled =
         parsed.upstream_model_update_check_enabled === true
       upstreamModelUpdateAutoSyncEnabled =
@@ -896,8 +922,13 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   settingsObj.disable_task_polling_sleep =
     formData.disable_task_polling_sleep === true
 
-  if (servesUpstreamModels(formData)) {
-    settingsObj.serve_upstream_models = true
+  // An emptied list is confirmed: the server ignores a blank field alone.
+  const serveUpstreamModels =
+    !formData.models.trim() && servesUpstreamModels(formData)
+      ? true
+      : formData.serve_upstream_models
+  if (hasLiveModelList(formData) && serveUpstreamModels !== undefined) {
+    settingsObj.serve_upstream_models = serveUpstreamModels
   } else {
     delete settingsObj.serve_upstream_models
   }

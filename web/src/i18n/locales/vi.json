@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "Cài đặt điều phối kênh không hợp lệ",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Cung cấp mọi mô hình mà thượng nguồn liệt kê cho từng khóa, làm mới khoảng mỗi phút. Có thể để trống danh sách mô hình. Hãy đặt mô hình kiểm tra để dùng chức năng kiểm tra kênh.",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "Cung cấp mọi mô hình mà thượng nguồn liệt kê cho từng khóa, làm mới khoảng mỗi phút. Có thể để trống danh sách mô hình. Tắt mục này để chỉ cung cấp các mô hình đã chọn ở trên.",
     "Preferred channel first": "Ưu tiên kênh chỉ định",
     "Drain in order": "Dùng lần lượt đến khi hết",
     "Highest remaining percentage": "Ưu tiên tỷ lệ còn lại cao nhất",

@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "渠道调度设置无效",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "提供上游为每个密钥列出的全部模型，约每分钟刷新一次。模型列表可以留空。如需使用渠道测试，请设置测试模型。",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "提供上游为每个密钥列出的全部模型，约每分钟刷新一次。模型列表可以留空。关闭后只提供上方所选的模型。",
     "Preferred channel first": "指定优先",
     "Drain in order": "顺序耗尽",
     "Highest remaining percentage": "按剩余额度比例均衡",

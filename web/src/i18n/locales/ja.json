@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "チャネルのスケジュール設定が無効です",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "アップストリームが各キーに対して一覧に載せる全モデルを提供し、約 1 分ごとに更新します。モデルは空のままで構いません。チャネルテストを使うにはテストモデルを設定してください。",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "アップストリームが各キーに対して一覧に載せる全モデルを提供し、約 1 分ごとに更新します。モデルは空のままで構いません。オフにすると、上で選択したモデルだけを提供します。",
     "Preferred channel first": "指定チャネルを優先",
     "Drain in order": "順番に使い切る",
     "Highest remaining percentage": "残量の割合が高い順",

@@ -31,6 +31,7 @@ import { getChannelConfigurationState } from '../channel-configuration'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,
+  servesUpstreamModels,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
 } from '../channel-form'
@@ -89,22 +90,35 @@ describe('channels that serve every upstream model', () => {
     expect(reopened.serve_upstream_models).toBe(true)
   })
 
-  test('models stay required without the switch or on other types', () => {
-    const base = { ...newAPIForm('https://upstream.example'), models: '' }
-    for (const values of [
-      { ...base, type: 1 },
-      { ...base, serve_upstream_models: true },
-    ]) {
-      const result = channelFormSchema.safeParse(values)
-      expect(result.error?.issues.map((issue) => issue.path[0])).toEqual([
-        'models',
-      ])
-      expect(
-        JSON.parse(
-          transformFormDataToCreatePayload(values).channel.settings ?? ''
-        )
-      ).not.toHaveProperty('serve_upstream_models')
+  test('names restrict the channel unless the switch says otherwise', () => {
+    const base = { ...newAPIForm('https://upstream.example'), type: 43 }
+    const settings = (values: typeof base) =>
+      JSON.parse(
+        transformFormDataToCreatePayload(values).channel.settings ?? ''
+      )
+    expect(servesUpstreamModels(base)).toBe(false)
+    expect(settings(base)).not.toHaveProperty('serve_upstream_models')
+    expect(servesUpstreamModels({ ...base, models: '' })).toBe(true)
+    for (const chosen of [true, false]) {
+      const values = { ...base, serve_upstream_models: chosen }
+      expect(servesUpstreamModels(values)).toBe(chosen)
+      expect(settings(values)).toMatchObject({ serve_upstream_models: chosen })
     }
+  })
+
+  test.each([
+    ['the switch is off', { type: 43, serve_upstream_models: false }],
+    ['the type has no list', { type: 33 }],
+    ['no route reads the list', { type: 58, advanced_custom: '{}' }],
+  ])('models stay required when %s', (_name, change) => {
+    const result = channelFormSchema.safeParse({
+      ...newAPIForm('https://upstream.example'),
+      models: '',
+      ...change,
+    })
+    expect(result.error?.issues.map((issue) => issue.path[0])).toContain(
+      'models'
+    )
   })
 })
 

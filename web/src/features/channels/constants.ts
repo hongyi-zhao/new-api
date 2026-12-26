@@ -502,6 +502,9 @@ export const FIELD_DESCRIPTIONS = {
 // Channel Type Specific Configurations
 // ============================================================================
 
+// Types whose upstreams list their models. The gateway keeps these lists live
+// and never offers built-in names for them. Keep in step with liveModelTypes
+// in model/live_models.go.
 export const MODEL_FETCHABLE_TYPES = new Set([
   1,
   4,
@@ -529,10 +532,6 @@ export const MODEL_FETCHABLE_TYPES = new Set([
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
 ])
-
-// Types whose model lists the gateway keeps live per credential. Keep in step
-// with liveModelTypes in model/live_models.go.
-export const LIVE_MODEL_TYPES = new Set([1, 14, 57])
 
 // A plugin channel relays the formats its plugin's routes serve, so it takes
 // every field control, as an Advanced Custom channel does.

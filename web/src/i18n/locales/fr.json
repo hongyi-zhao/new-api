@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "Paramètres de répartition des canaux invalides",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Propose tous les modèles que le fournisseur en amont liste pour chaque clé, actualisés environ chaque minute. Le champ Modèles peut rester vide. Définissez un modèle de test pour utiliser les tests de canal.",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "Propose tous les modèles que le fournisseur en amont liste pour chaque clé, actualisés environ chaque minute. Le champ Modèles peut rester vide. Désactivez cette option pour ne proposer que les modèles choisis ci-dessus.",
     "Preferred channel first": "Canal préféré en premier",
     "Drain in order": "Épuiser dans l’ordre",
     "Highest remaining percentage": "Pourcentage restant le plus élevé",

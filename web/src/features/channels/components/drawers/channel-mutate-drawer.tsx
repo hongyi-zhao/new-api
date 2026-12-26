@@ -156,7 +156,6 @@ import {
   FIELD_PASSTHROUGH_TYPES,
   FIELD_DESCRIPTIONS,
   FIELD_PLACEHOLDERS,
-  LIVE_MODEL_TYPES,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../../constants'
@@ -175,6 +174,7 @@ import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   channelFormSchema,
   routingFormSchema,
+  hasLiveModelList,
   servesUpstreamModels,
   channelsQueryKeys,
   getAdvancedCustomStats,
@@ -613,13 +613,6 @@ export function ChannelMutateDrawer({
     enabled: open && !showProviderPicker,
   })
 
-  // Fetch all available models
-  const { data: allModelsData } = useQuery({
-    queryKey: ['channel_models'],
-    queryFn: async () => requireServerSuccess(await getAllModels()),
-    enabled: open && !showProviderPicker,
-  })
-
   // Fetch prefill model groups
   const { data: prefillGroupsData } = useQuery({
     queryKey: ['prefill_groups', 'model'],
@@ -801,12 +794,6 @@ export function ChannelMutateDrawer({
       ? advancedCustomStats.routeTypeLabels.join(', ')
       : undefined
 
-  // Get all models list
-  const allModelsList = useMemo(
-    () => allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
-    [allModelsData]
-  )
-
   // Get prefill groups
   const prefillGroups = useMemo(
     () => prefillGroupsData?.data || [],
@@ -862,6 +849,26 @@ export function ChannelMutateDrawer({
           (item) => item.key === currentTaskPluginKey
         )
       : undefined
+  const liveModelList =
+    hasLiveModelList(formValues) &&
+    (currentType !== CHANNEL_TYPE_TASK_PLUGIN ||
+      boundTaskPlugin?.modelList === true)
+
+  // Built-in names are suggestions for upstreams that cannot list their models
+  const { data: allModelsData } = useQuery({
+    queryKey: ['channel_models'],
+    queryFn: async () => requireServerSuccess(await getAllModels()),
+    enabled: open && !showProviderPicker && !liveModelList,
+  })
+
+  const allModelsList = useMemo(
+    () =>
+      liveModelList
+        ? []
+        : allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
+    [allModelsData, liveModelList]
+  )
+
   const providerLabel =
     boundTaskPlugin?.name ||
     (currentType === CHANNEL_TYPE_TASK_PLUGIN && currentTaskPluginKey) ||
@@ -921,6 +928,10 @@ export function ChannelMutateDrawer({
         )
         form.setValue('type', CHANNEL_TYPE_TASK_PLUGIN, { shouldDirty: true })
         form.setValue('task_plugin_key', plugin.key, { shouldDirty: true })
+        form.setValue(
+          'serve_upstream_models',
+          plugin.modelList ? undefined : false
+        )
         // Settings belong to the plugin that declared them.
         if (previousKey !== plugin.key) {
           form.setValue('plugin_config', {}, { shouldDirty: true })
@@ -938,7 +949,7 @@ export function ChannelMutateDrawer({
         if (!isEditing && !providerTarget && !form.getValues('name').trim()) {
           form.setValue('name', plugin.name)
         }
-        if (plugin.models.length) {
+        if (plugin.models.length && !plugin.modelList) {
           form.setValue('models', formatModelsArray(plugin.models), {
             shouldDirty: true,
           })
@@ -961,6 +972,20 @@ export function ChannelMutateDrawer({
           target.type === CHANNEL_TYPE_TASK_PLUGIN
         ) {
           return
+        }
+        if (form.getValues('type') === CHANNEL_TYPE_TASK_PLUGIN) {
+          form.setValue('serve_upstream_models', undefined)
+          const previousPlugin = taskPluginOptionsQuery.data?.find(
+            (item) => item.key === form.getValues('task_plugin_key')
+          )
+          if (
+            MODEL_FETCHABLE_TYPES.has(target.type) &&
+            previousPlugin &&
+            form.getValues('models') ===
+              formatModelsArray(previousPlugin.models)
+          ) {
+            form.setValue('models', '') // prefilled, not chosen
+          }
         }
         form.setValue('type', target.type, { shouldDirty: true })
         if (!isEditing && !providerTarget && !form.getValues('name').trim()) {
@@ -1502,7 +1527,10 @@ export function ChannelMutateDrawer({
         if (!models.includes(model)) models.push(model)
       }
       form.setValue('task_extend_plugin_keys', keys, { shouldDirty: true })
-      form.setValue('models', models.join(','), { shouldDirty: true })
+      // Naming models would restrict a channel that follows its upstream.
+      if (!servesUpstreamModels(form.getValues())) {
+        form.setValue('models', models.join(','), { shouldDirty: true })
+      }
     },
     [form, taskPluginOptionsQuery.data]
   )
@@ -3498,7 +3526,7 @@ export function ChannelMutateDrawer({
               )}
             />
 
-            {LIVE_MODEL_TYPES.has(currentType) && (
+            {liveModelList && (
               <FormField
                 control={form.control}
                 name='serve_upstream_models'
@@ -3508,14 +3536,14 @@ export function ChannelMutateDrawer({
                       <FormLabel>{t('Serve all upstream models')}</FormLabel>
                       <FormDescription>
                         {t(
-                          'Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.'
+                          'Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.'
                         )}
                       </FormDescription>
                     </div>
                     <FormControl>
                       <Switch
                         disabled={sensitiveLocked}
-                        checked={field.value}
+                        checked={servesUpstreamModels(formValues)}
                         onCheckedChange={field.onChange}
                       />
                     </FormControl>
@@ -3671,7 +3699,7 @@ export function ChannelMutateDrawer({
               </div>
               <div className='flex flex-wrap gap-2'>
                 {/* Built-in names say nothing about a live upstream list. */}
-                {!LIVE_MODEL_TYPES.has(currentType) && (
+                {!liveModelList && (
                   <Button
                     type='button'
                     variant='outline'

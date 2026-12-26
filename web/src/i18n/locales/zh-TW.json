@@ -4,7 +4,7 @@
     "1000": "1000",
     "10000": "10000",
     "Invalid channel scheduling settings": "渠道排程設定無效",
-    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "提供上游為每個金鑰列出的全部模型，約每分鐘重新整理一次。模型清單可以留空。如需使用渠道測試，請設定測試模型。",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Turn this off to offer only the models selected above.": "提供上游為每個金鑰列出的全部模型，約每分鐘重新整理一次。模型清單可以留空。關閉後只提供上方所選的模型。",
     "Preferred channel first": "指定優先",
     "Drain in order": "依序用盡",
     "Highest remaining percentage": "依剩餘額度比例平衡",

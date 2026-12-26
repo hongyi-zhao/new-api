@@ -2532,8 +2532,40 @@ test('an Anthropic channel can serve every upstream model with an empty model li
   })
 })
 
+test('a new channel follows its upstream until models are chosen', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(screen.getByRole('option', { name: /^DeepSeek / }))
+  const follow = screen.getByRole('switch', {
+    name: 'Serve all upstream models',
+  })
+  expect(follow).toBeChecked()
+  expect(
+    screen.queryByRole('button', { name: 'Fill Related Models' })
+  ).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalledWith('/api/channel/models')
+  const models = screen.getByRole('group', { name: 'Models' })
+  await user.type(within(models).getByRole('combobox'), 'chosen{Enter}')
+  await waitFor(() => expect(follow).not.toBeChecked())
+  await user.click(screen.getByRole('button', { name: 'Clear All' }))
+  await waitFor(() => expect(follow).toBeChecked())
+
+  await user.type(screen.getByLabelText(/^API Key/), 'test-key')
+  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await waitFor(() => expect(post).toHaveBeenCalled())
+  const [, body] = post.mock.calls[0]
+  const saved = (body as { channel: { settings: string } }).channel
+  expect(saved).toMatchObject({ type: 43, models: null })
+  expect(JSON.parse(saved.settings)).toMatchObject({
+    serve_upstream_models: true,
+  })
+})
+
 test('a channel without a live model list has no switch to serve every upstream model', async () => {
-  editingChannel.type = 43
+  editingChannel.type = 3
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
   expect(

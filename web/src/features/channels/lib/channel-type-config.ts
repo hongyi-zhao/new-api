@@ -76,7 +76,6 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     requiresOrganization: true,
     hints: {
       key: 'Format: sk-...',
-      models: 'gpt-4,gpt-4-turbo,gpt-3.5-turbo',
     },
     validation: {
       keyFormat: /^sk-/,
@@ -100,7 +99,6 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     icon: 'anthropic',
     hints: {
       key: 'Format: sk-ant-...',
-      models: 'claude-3-opus,claude-3-sonnet,claude-3-haiku',
     },
   },
   24: {
@@ -109,7 +107,6 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     icon: 'google',
     hints: {
       key: 'Google API Key',
-      models: 'gemini-pro,gemini-pro-vision',
     },
   },
   41: {
@@ -129,7 +126,6 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     icon: 'deepseek',
     hints: {
       key: 'DeepSeek API Key',
-      models: 'deepseek-chat,deepseek-coder',
     },
   },
   20: {
