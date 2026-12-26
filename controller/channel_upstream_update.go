@@ -423,6 +423,23 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		return service.FetchCodexChannelModels(channel)
 	}
 
+	if model.HasLiveModels(channel.Type) {
+		key, _, apiErr := channel.GetNextEnabledKey()
+		if apiErr != nil {
+			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		status, models, err := ListUpstreamModels(ctx, channel, key)
+		if err != nil {
+			return nil, sanitizeFetchModelsError(err, key)
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("status code: %d", status)
+		}
+		return lo.Map(models, func(item service.LiveModel, _ int) string { return item.ID }), nil
+	}
+
 	var url string
 	switch channel.Type {
 	case constant.ChannelTypeAli:

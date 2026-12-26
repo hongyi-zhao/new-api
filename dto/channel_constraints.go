@@ -41,6 +41,10 @@ const (
 	FilterTaskPluginIdentity ChannelFilterKind = "task_plugin_identity"
 	FilterResponsesWebSocket ChannelFilterKind = "responses_websocket"
 	FilterFailedRelayKey     ChannelFilterKind = "failed_relay_key"
+	// Reported for attribution only: the live upstream model list lacks the
+	// model, or has not been loaded yet.
+	FilterModelCatalog        ChannelFilterKind = "model_catalog"
+	FilterModelCatalogPending ChannelFilterKind = "model_catalog_pending"
 )
 
 type ChannelFilter struct {

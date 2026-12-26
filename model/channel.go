@@ -246,7 +246,7 @@ func (channel *Channel) GetNextRelayKey(name string, filters []routedto.ChannelF
 	statusList := channel.ChannelInfo.MultiKeyStatusList
 	// helper to get key status, default to enabled when missing
 	getStatus := func(idx int) int {
-		if name != "" && !channel.relayKeyAvailable(keys[idx], name, filters) {
+		if name != "" && (!channel.relayKeyAvailable(keys[idx], name, filters) || !channel.keyServesModel(keys[idx], name)) {
 			return common.ChannelStatusAutoDisabled
 		}
 		if statusList == nil {
@@ -269,6 +269,11 @@ func (channel *Channel) GetNextRelayKey(name string, filters []routedto.ChannelF
 	// properly handle a channel with no available keys (e.g. mark channel disabled).
 	// Returning the first key here caused requests to keep using an already-disabled key.
 	if len(enabledIdx) == 0 {
+		if name != "" && channel.usesLiveModels() && len(channel.UsableKeys()) > 0 {
+			// Enabled keys that cannot take this model now are no reason to
+			// disable the channel.
+			return "", 0, types.NewError(errors.New("upstream unavailable"), types.ErrorCodeGetChannelFailed)
+		}
 		return "", 0, types.NewError(errors.New("no enabled keys"), types.ErrorCodeChannelNoAvailableKey)
 	}
 

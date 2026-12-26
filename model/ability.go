@@ -33,6 +33,8 @@ type AbilityWithChannel struct {
 	ChannelType int `json:"channel_type"`
 }
 
+// GetAllEnableAbilityWithChannels returns the models the enabled channels serve
+// now: stored rows, corrected by the live lists of the channels that have one.
 func GetAllEnableAbilityWithChannels() ([]AbilityWithChannel, error) {
 	var abilities []AbilityWithChannel
 	err := DB.Table("abilities").
@@ -40,7 +42,10 @@ func GetAllEnableAbilityWithChannels() ([]AbilityWithChannel, error) {
 		Joins("left join channels on abilities.channel_id = channels.id").
 		Where("abilities.enabled = ?", true).
 		Scan(&abilities).Error
-	return abilities, err
+	if err != nil {
+		return nil, err
+	}
+	return withLiveModels(abilities)
 }
 
 func GetGroupEnabledModels(group string) []string {
@@ -90,8 +95,8 @@ func PluginReadChannels(ctx context.Context, groups []string, pinnedID int) ([]C
 	return result, byChannel, err
 }
 
-// IsModelConfiguredForGroups checks enabled and disabled channel abilities for
-// the requested model and its routing name.
+// IsModelConfiguredForGroups checks enabled and disabled channel abilities, then
+// the live upstream lists, for the requested model and its routing name.
 func IsModelConfiguredForGroups(groups []string, modelName string) (bool, error) {
 	names := []string{modelName}
 	if normalized := ratio_setting.RoutingMatchModelName(modelName); normalized != "" && normalized != modelName {
@@ -99,14 +104,28 @@ func IsModelConfiguredForGroups(groups []string, modelName string) (bool, error)
 	}
 	var ability Ability
 	result := DB.Select("channel_id").Where(map[string]any{"group": groups, "model": names}).Limit(1).Find(&ability)
-	return result.RowsAffected > 0, result.Error
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.RowsAffected > 0, result.Error
+	}
+	// A channel serving its upstream's list has no stored rows. The model may be
+	// on a list still loading, or on one whose credential is cooling down.
+	pending, err := LiveModelsPending(groups, modelName)
+	if err != nil || pending {
+		return pending, err
+	}
+	return slices.ContainsFunc(upstreamModelRows(), func(row AbilityWithChannel) bool {
+		return slices.Contains(groups, row.Group) && slices.Contains(names, row.Model)
+	}), nil
 }
 
 func GetEnabledModels() []string {
 	var models []string
 	// Find distinct models
 	DB.Table("abilities").Where("enabled = ?", true).Distinct("model").Pluck("model", &models)
-	return models
+	for _, row := range upstreamModelRows() {
+		models = append(models, row.Model)
+	}
+	return lo.Uniq(models)
 }
 
 func GetAllEnableAbilities() []Ability {
@@ -171,12 +190,21 @@ func GetChannel(
 	if err != nil {
 		return nil, err
 	}
+	normalized := ratio_setting.RoutingMatchModelName(model)
+	if normalized == model {
+		if abilities, err = upstreamModelAbilities(group, model, abilities); err != nil {
+			return nil, err
+		}
+	}
 	abilities, channelsByID := filterAbilitiesByConstraints(abilities, model, filters)
 	// Like the memory cache, retry with the routing name (for example without
 	// @ modifiers) when no channel serves the exact name.
-	if normalized := ratio_setting.RoutingMatchModelName(model); len(abilities) == 0 && normalized != "" && normalized != model {
+	if len(abilities) == 0 && normalized != "" && normalized != model {
 		err = DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, normalized, true).Order("priority DESC, weight DESC").Find(&abilities).Error
 		if err != nil {
+			return nil, err
+		}
+		if abilities, err = upstreamModelAbilities(group, normalized, abilities); err != nil {
 			return nil, err
 		}
 		abilities, channelsByID = filterAbilitiesByConstraints(abilities, model, filters)
@@ -280,6 +308,9 @@ func identityFilterRequiresKey(filters []dto.ChannelFilter) bool {
 
 func (channel *Channel) AddAbilities(tx *gorm.DB) error {
 	models_ := strings.Split(channel.Models, ",")
+	if channel.ServesUpstreamModels() {
+		models_ = channel.GetModels() // may be empty
+	}
 	groups_ := strings.Split(channel.Group, ",")
 	abilitySet := make(map[string]struct{})
 	abilities := make([]Ability, 0, len(models_))

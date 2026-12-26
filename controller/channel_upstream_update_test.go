@@ -188,7 +188,7 @@ func TestFetchOrdinaryOpenAIModelsKeepsExistingEmptyDataBehavior(t *testing.T) {
 
 	baseURL := server.URL
 	channel := &model.Channel{
-		Type:    constant.ChannelTypeOpenAI,
+		Type:    constant.ChannelTypeOpenRouter,
 		Key:     "ordinary-key",
 		BaseURL: &baseURL,
 	}

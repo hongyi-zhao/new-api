@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,9 +38,10 @@ func TestCodexCatalogSchedulingRespectsPinAndFailedCredentials(t *testing.T) {
 		require.NoError(t, ch.AddAbilities(db))
 	}
 	model.InitChannelCache()
-	old := model.CodexCatalogAllows
-	model.CodexCatalogAllows = func(_ *model.Channel, name string) bool { return name == "chat" }
-	t.Cleanup(func() { model.CodexCatalogAllows = old })
+	useLiveModels(t, func(context.Context, *model.Channel, string) (int, []LiveModel, error) { return 0, nil, nil })
+	for _, ch := range []*model.Channel{a, b} {
+		liveModels.record(ch, ch.Key, http.StatusOK, []LiveModel{{"chat", true}}, nil, time.Now())
+	}
 	ObserveCodexQuota(a, []byte(`{"plan_type":"free","rate_limit":{"primary_window":{"used_percent":2,"reset_after_seconds":120},"secondary_window":{"used_percent":95,"reset_after_seconds":7200}}}`))
 	ObserveCodexQuota(b, []byte(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":30,"reset_after_seconds":3600}}}`))
 	t.Cleanup(func() { ObserveCodexQuota(a, []byte(`{"rate_limit":{"allowed":true}}`)) })
@@ -131,22 +135,19 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 	createChannelSelectAutoGroupsChannel(t, db, 103, "default", "gpt-image-independent")
 	createChannelSelectAutoGroupsChannel(t, db, 104, "vip", "premium")
 	model.InitChannelCache()
-	old := model.CodexCatalogAllows
-	model.CodexCatalogAllows = liveCodex.allows
-	t.Cleanup(func() {
-		model.CodexCatalogAllows = old
-		liveCodex.byID = make(map[int]codexSnapshot)
+	useLiveModels(t, func(context.Context, *model.Channel, string) (int, []LiveModel, error) {
+		return http.StatusNotFound, nil, nil // the independent providers publish no list
 	})
 	req := require.New(t)
-	req.False(liveCodex.allows(accounts[1], "premium"))
-	req.NoError(liveCodex.refresh(true))
+	req.False(liveModelServed(accounts[1], "premium"))
+	req.NoError(liveModels.Refresh(false))
 	req.Zero(rejected.Load())
 	items, err := FetchCodexChannelModels(accounts[0])
 	req.NoError(err)
 	req.Equal([]string{"common"}, items)
-	req.False(liveCodex.allows(accounts[1], "unapproved"))
-	req.False(liveCodex.allows(accounts[2], "common"))
-	req.True(liveCodex.allows(accounts[1], "review"))
+	req.False(liveModelServed(accounts[1], "unapproved"))
+	req.False(liveModelServed(accounts[2], "common"))
+	req.True(liveModelServed(accounts[1], "review"))
 	for _, cached := range []bool{true, false} {
 		common.MemoryCacheEnabled = cached
 		for _, name := range []string{"premium", "alias", "premium@effort:high", "review"} {
@@ -166,7 +167,7 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 		req.Equal(100, ch.Id)
 	}
 	drained.Store(true)
-	req.NoError(liveCodex.refresh(false))
+	req.NoError(liveModels.Refresh(true))
 	ObserveCodexQuota(accounts[0], []byte(`{"rate_limit":{"primary_window":{"used_percent":1}}}`))
 	for _, cached := range []bool{true, false} {
 		common.MemoryCacheEnabled = cached
@@ -183,46 +184,168 @@ func TestCodexCatalogRoutesByAccountAndPlan(t *testing.T) {
 	drained.Store(false)
 	req.ElementsMatch([]string{"common", "premium", "alias", "gpt-image-independent"}, GetGroupsEnabledModels([]string{"default"}))
 	downgrade.Store(true)
-	req.NoError(liveCodex.refresh(false))
+	req.NoError(liveModels.Refresh(true))
 	ok, why := model.ChannelSatisfiesFilters(accounts[1], "premium", nil)
 	req.False(ok)
-	req.Equal("codex_catalog", string(why))
+	req.Equal(dto.FilterModelCatalog, why)
 	req.ElementsMatch([]string{"common", "gpt-image-independent"}, GetGroupsEnabledModels([]string{"default"}))
 	req.ElementsMatch([]string{"premium"}, GetGroupsEnabledModels([]string{"vip"}))
 	downgrade.Store(false)
-	req.NoError(liveCodex.refresh(false))
-	req.True(liveCodex.allows(accounts[1], "premium"))
-	liveCodex.reject(101, "old", "alias", 404, "model_not_found")
-	liveCodex.reject(101, accounts[1].Key, "alias", 403, "unrelated")
-	liveCodex.reject(101, accounts[1].Key, "alias", 500, "model_not_found")
-	req.True(liveCodex.allows(accounts[1], "premium"))
-	liveCodex.reject(101, accounts[1].Key, "alias", 404, "model_not_found")
-	req.NoError(liveCodex.refresh(true))
-	req.False(liveCodex.allows(accounts[1], "alias"))
-	req.False(liveCodex.allows(accounts[1], "premium"))
-	req.True(liveCodex.allows(accounts[1], "common"))
+	req.NoError(liveModels.Refresh(true))
+	req.True(liveModelServed(accounts[1], "premium"))
+	liveModels.reject(101, "old", "alias", 404, "model_not_found")
+	liveModels.reject(101, accounts[1].Key, "alias", 403, "unrelated")
+	liveModels.reject(101, accounts[1].Key, "alias", 500, "model_not_found")
+	req.True(liveModelServed(accounts[1], "premium"))
+	liveModels.reject(101, accounts[1].Key, "alias", 404, "model_not_found")
+	req.NoError(liveModels.Refresh(false))
+	req.False(liveModelServed(accounts[1], "alias"))
+	req.False(liveModelServed(accounts[1], "premium"))
+	req.True(liveModelServed(accounts[1], "common"))
 	req.Zero(rejected.Load())
 }
 
+// useLiveModels installs a fresh catalog for one test.
+func useLiveModels(t *testing.T, list LiveModelLister) {
+	t.Helper()
+	oldCatalog, oldModels := liveModels, model.LiveModels
+	liveModels = NewLiveModelCatalog(list)
+	model.LiveModels = liveModels
+	t.Cleanup(func() { liveModels, model.LiveModels = oldCatalog, oldModels })
+}
+
+func liveModelServed(ch *model.Channel, name string) bool {
+	return liveModels.State(ch, ch.Key, name) == model.LiveModelServed
+}
+
 func TestCodexCatalogFailureBoundaries(t *testing.T) {
-	catalog := &codexCatalog{byID: map[int]codexSnapshot{}}
-	ch := &model.Channel{Id: 30, Type: constant.ChannelTypeCodex, Status: common.ChannelStatusEnabled, Models: "x", Key: "a"}
-	items := []codexModel{{Slug: "x"}}
-	now := time.Now()
-	catalog.record(ch, items, 200, nil, now)
-	catalog.record(ch, nil, 503, nil, now)
-	require.True(t, catalog.allows(ch, "x"))
-	ch.Key = "b"
-	require.False(t, catalog.allows(ch, "x"))
-	catalog.record(ch, nil, 503, nil, now)
-	require.False(t, catalog.allows(ch, "x"))
-	for _, status := range []int{401, 403, 200} {
-		catalog.record(ch, items, 200, nil, now)
-		catalog.record(ch, nil, status, nil, now)
-		require.False(t, catalog.allows(ch, "x"))
+	setupChannelSelectAutoGroupsTest(t)
+	for _, channelType := range []int{constant.ChannelTypeCodex, constant.ChannelTypeAnthropic, constant.ChannelTypeOpenAI} {
+		t.Run(constant.GetChannelTypeName(channelType), func(t *testing.T) {
+			useLiveModels(t, nil)
+			ch := &model.Channel{Id: 30, Type: channelType, Status: common.ChannelStatusEnabled, Models: "x", Key: "a", BaseURL: new("https://one.example")}
+			items := []LiveModel{{"x", true}}
+			now := time.Now()
+			state := func() model.LiveModelState { return liveModels.State(ch, ch.Key, "x") }
+			due := func() time.Duration { return liveModels.polls[liveCredentialID(ch, ch.Key)].due.Sub(now) }
+
+			require.Equal(t, model.LiveModelUnknown, state(), "nothing is known before the first list")
+			for _, status := range []int{0, 408, 429, 500, 503} {
+				liveModels.record(ch, ch.Key, 200, items, nil, now)
+				require.Equal(t, time.Minute, due())
+				liveModels.record(ch, ch.Key, status, nil, nil, now)
+				require.Equal(t, 15*time.Second, due())
+				require.Equal(t, model.LiveModelServed, state(), "status %d keeps the last list", status)
+			}
+			liveModels.record(ch, ch.Key, 200, nil, errors.New("incomplete"), now)
+			require.Equal(t, model.LiveModelServed, state(), "an unreadable answer is no list")
+
+			for _, status := range []int{401, 403, 302} {
+				liveModels.record(ch, ch.Key, 200, items, nil, now)
+				liveModels.record(ch, ch.Key, status, nil, nil, now)
+				require.Equal(t, model.LiveModelAbsent, state(), "status %d withdraws the models", status)
+				liveModels.record(ch, ch.Key, 503, nil, nil, now)
+				require.Equal(t, model.LiveModelAbsent, state(), "an outage does not undo the refusal")
+			}
+			liveModels.record(ch, ch.Key, 200, nil, nil, now)
+			require.Equal(t, model.LiveModelAbsent, state(), "an empty list is an answer")
+
+			for _, change := range []func(){func() { ch.Key = "b" }, func() { ch.BaseURL = new("https://two.example") }} {
+				liveModels.record(ch, ch.Key, 200, items, nil, now)
+				change()
+				liveModels.record(ch, ch.Key, 503, nil, nil, now)
+				require.Equal(t, model.LiveModelUnknown, state(), "another credential or address starts over")
+			}
+			liveModels.record(ch, ch.Key, 200, items, nil, now.Add(-5*time.Minute))
+			liveModels.record(ch, ch.Key, 503, nil, nil, now)
+			require.Equal(t, model.LiveModelUnknown, state(), "the last list expires after five minutes")
+		})
 	}
-	catalog.record(ch, items, 200, nil, now.Add(-6*time.Minute))
-	require.False(t, catalog.allows(ch, "x"))
+}
+
+func TestCodexCatalogWithoutListEndpoint(t *testing.T) {
+	setupChannelSelectAutoGroupsTest(t)
+	useLiveModels(t, nil)
+	for _, status := range []int{404, 405, 501} {
+		ch := &model.Channel{
+			Id: status, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Key: "a", Models: "typed, alias",
+			ModelMapping: new(`{"alias":"target","unnamed":"target"}`), OtherSettings: `{"serve_upstream_models":true}`,
+		}
+		liveModels.record(ch, ch.Key, status, nil, nil, time.Now())
+		require.Equal(t, []string{"typed", "alias"}, liveModels.Published(ch, ch.Key))
+		require.False(t, liveModelServed(ch, "unnamed"), "only the configured names are left")
+
+		codex := &model.Channel{Id: status, Type: constant.ChannelTypeCodex, Status: common.ChannelStatusEnabled, Key: "a", Models: "typed"}
+		liveModels.record(codex, codex.Key, status, nil, nil, time.Now())
+		require.False(t, liveModelServed(codex, "typed"), "Codex always has a list")
+	}
+}
+
+func TestCodexCatalogNamesFollowMappingAndSwitch(t *testing.T) {
+	setupChannelSelectAutoGroupsTest(t)
+	useLiveModels(t, nil)
+	ch := &model.Channel{
+		Id: 40, Type: constant.ChannelTypeAnthropic, Status: common.ChannelStatusEnabled, Key: "a", Models: "claude-a,alias,gone,missing",
+		ModelMapping: new(`{"alias":"middle","middle":"claude-b","missing":"claude-z","extra":"claude-b","claude-c":"claude-z","loop":"pool","pool":"loop"}`),
+	}
+	items := []LiveModel{{"claude-a", true}, {"claude-b", true}, {"claude-c", true}, {"claude-hidden", false}}
+	liveModels.record(ch, ch.Key, 200, items, nil, time.Now())
+	require.Equal(t, []string{"claude-a", "alias"}, liveModels.Published(ch, ch.Key), "configured names whose target is listed")
+	require.True(t, liveModelServed(ch, "claude-a@effort:high"))
+	for _, name := range []string{"gone", "missing", "claude-b", "extra", "loop"} {
+		require.False(t, liveModelServed(ch, name), name)
+	}
+
+	// Turning the switch on needs no new list.
+	ch.OtherSettings = `{"serve_upstream_models":true}`
+	require.Equal(t, []string{"claude-a", "alias", "extra", "middle", "claude-b"}, liveModels.Published(ch, ch.Key))
+	require.True(t, liveModelServed(ch, "claude-hidden"), "callable but not advertised")
+	for _, name := range []string{"gone", "missing", "loop", "claude-c"} {
+		require.False(t, liveModelServed(ch, name), name)
+	}
+	ch.Models, ch.ModelMapping = "", new("{broken")
+	require.Empty(t, liveModels.Published(ch, ch.Key), "a malformed mapping never expands access")
+}
+
+func TestCodexCatalogCoalescesFetches(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	var calls atomic.Int32
+	entered, release := make(chan struct{}, 64), make(chan struct{})
+	useLiveModels(t, func(ctx context.Context, _ *model.Channel, _ string) (int, []LiveModel, error) {
+		calls.Add(1)
+		_, bounded := ctx.Deadline()
+		assert.True(t, bounded)
+		entered <- struct{}{}
+		<-release
+		return 200, []LiveModel{{"x", true}}, nil
+	})
+	ch := &model.Channel{Id: 50, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Key: "a", Models: "x", Group: "default"}
+	require.NoError(t, db.Create(ch).Error)
+	started, err := liveModels.poll(false)
+	require.NoError(t, err)
+	<-entered
+	var requests sync.WaitGroup
+	for range 32 {
+		requests.Go(func() {
+			assert.Equal(t, model.LiveModelUnknown, liveModels.State(ch, ch.Key, "x"))
+			_, err := liveModels.poll(true)
+			assert.NoError(t, err)
+		})
+	}
+	requests.Wait()
+	close(release)
+	started.Wait()
+	require.EqualValues(t, 1, calls.Load(), "one call answers every request")
+	require.True(t, liveModelServed(ch, "x"))
+	require.NoError(t, liveModels.Refresh(false))
+	require.EqualValues(t, 1, calls.Load(), "a fresh list is not read again")
+	require.False(t, liveModels.anyDue(time.Now()))
+	require.True(t, liveModels.anyDue(time.Now().Add(time.Minute)))
+
+	require.NoError(t, db.Delete(ch).Error)
+	require.NoError(t, liveModels.Refresh(false))
+	require.Empty(t, liveModels.entries)
+	require.Empty(t, liveModels.polls)
 }
 
 func TestCodexCatalogNoRedirectOrUnknownPlan(t *testing.T) {

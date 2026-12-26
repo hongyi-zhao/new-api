@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -479,6 +480,13 @@ func GetPreferredModelOwnerChannelTypes(modelNames []string, groups []string) (m
 			continue
 		}
 		result[r.Model] = r.ChannelType
+	}
+	// Models no administrator typed in have no stored row.
+	for _, row := range upstreamModelRows() {
+		_, stored := result[row.Model]
+		if !stored && slices.Contains(modelNames, row.Model) && (len(groups) == 0 || slices.Contains(groups, row.Group)) {
+			result[row.Model] = row.ChannelType
+		}
 	}
 	return result, nil
 }

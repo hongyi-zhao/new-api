@@ -26,10 +26,10 @@ func IsChannelEnabledForGroupModel(group string, modelName string, channelID int
 		return true
 	}
 	normalized := ratio_setting.RoutingMatchModelName(modelName)
-	if normalized != "" && normalized != modelName {
-		return isChannelIDInList(group2model2channels[group][normalized], channelID)
+	if normalized != "" && normalized != modelName && isChannelIDInList(group2model2channels[group][normalized], channelID) {
+		return true
 	}
-	return false
+	return channelsIDM[channelID].servesUpstreamModel(group, modelName)
 }
 
 func IsChannelEnabledForAnyGroupModel(groups []string, modelName string, channelID int) bool {
@@ -53,14 +53,20 @@ func isChannelEnabledForGroupModelDB(group string, modelName string, channelID i
 		return true
 	}
 	normalized := ratio_setting.RoutingMatchModelName(modelName)
-	if normalized == "" || normalized == modelName {
+	if normalized != "" && normalized != modelName {
+		count = 0
+		err = DB.Model(&Ability{}).
+			Where(commonGroupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, normalized, channelID, true).
+			Count(&count).Error
+		if err == nil && count > 0 {
+			return true
+		}
+	}
+	if LiveModels == nil {
 		return false
 	}
-	count = 0
-	err = DB.Model(&Ability{}).
-		Where(commonGroupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, normalized, channelID, true).
-		Count(&count).Error
-	return err == nil && count > 0
+	channel, err := GetChannelById(channelID, true)
+	return err == nil && channel.servesUpstreamModel(group, modelName)
 }
 
 func isChannelIDInList(list []int, channelID int) bool {

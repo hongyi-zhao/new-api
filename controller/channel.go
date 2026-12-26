@@ -114,6 +114,7 @@ func modelUpdateSettings(raw string) string {
 		Added     []string `json:"upstream_model_update_last_detected_models,omitempty"`
 		Removed   []string `json:"upstream_model_update_last_removed_models,omitempty"`
 		Ignored   []string `json:"upstream_model_update_ignored_models,omitempty"`
+		ServeAll  bool     `json:"serve_upstream_models,omitempty"`
 	}
 	if raw == "" || common.UnmarshalJsonStr(raw, &updates) != nil {
 		return ""
@@ -375,6 +376,9 @@ func buildFetchModelsHeaders(channel *model.Channel, key string) (http.Header, e
 		headers = GetClaudeAuthHeader(key)
 	default:
 		headers = GetAuthHeader(key)
+	}
+	if channel.Type == constant.ChannelTypeOpenAI && channel.OpenAIOrganization != nil && *channel.OpenAIOrganization != "" {
+		headers.Set("OpenAI-Organization", *channel.OpenAIOrganization)
 	}
 
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
@@ -1485,6 +1489,18 @@ func UpdateChannel(c *gin.Context) {
 			return
 		}
 		keyAfter = stored.Key
+	}
+	// Update skips empty columns, but a channel that serves its upstream's list
+	// may drop the last configured model.
+	edited := model.Channel{Type: keptType, OtherSettings: channel.OtherSettings}
+	if edited.OtherSettings == "" {
+		edited.OtherSettings = originChannel.OtherSettings
+	}
+	if _, submitted := requestData["models"]; submitted && channel.Models == "" && edited.ServesUpstreamModels() {
+		if err := model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("models", "").Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	err = channel.Update()
 	if err != nil {

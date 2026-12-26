@@ -79,7 +79,7 @@ func (ch *Channel) hasRelayKey(name string, filters []dto.ChannelFilter) bool {
 	}
 	for idx, key := range ch.GetKeys() {
 		status, set := ch.ChannelInfo.MultiKeyStatusList[idx]
-		if (!set || status == common.ChannelStatusEnabled) && ch.relayKeyAvailable(key, name, filters) {
+		if (!set || status == common.ChannelStatusEnabled) && ch.relayKeyAvailable(key, name, filters) && ch.keyServesModel(key, name) {
 			return true
 		}
 	}

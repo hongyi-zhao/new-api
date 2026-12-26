@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -265,24 +266,48 @@ func (p modelListPolicy) allows(name string) bool {
 	return p.acceptUnsetPrice || helper.HasModelBillingConfig(name)
 }
 
-func ListModels(c *gin.Context, modelType int) {
+// requestModelNames lists the models the request may use now and the groups
+// they come from. It answers a failed group lookup itself.
+func requestModelNames(c *gin.Context) (names []string, ownerGroups []string, ok bool) {
 	policy := requestModelListPolicy(c)
-	userModelNames := make([]string, 0)
 	groups, err := getModelListGroups(c)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "get user group failed",
 		})
-		return
+		return nil, nil, false
 	}
-	ownerGroups := groups.ownerGroups
-	models := service.GetGroupsEnabledModels(ownerGroups)
-	for _, modelName := range models {
-		if !policy.allows(modelName) {
-			continue
+	names = make([]string, 0)
+	for _, modelName := range service.GetGroupsEnabledModels(groups.ownerGroups) {
+		if policy.allows(modelName) {
+			names = append(names, modelName)
 		}
-		userModelNames = append(userModelNames, modelName)
+	}
+	return names, groups.ownerGroups, true
+}
+
+// answerModelsPending reports a temporary error while an upstream list that may
+// hold name, or any list for an empty name, has not been loaded.
+func answerModelsPending(c *gin.Context, modelType int, ownerGroups []string, name string) bool {
+	pending, err := model.LiveModelsPending(ownerGroups, name)
+	if err != nil || !pending {
+		return false
+	}
+	const message = "The upstream model list is not available yet, please retry shortly"
+	c.Header("Retry-After", "5")
+	if modelType == constant.ChannelTypeAnthropic {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"type": "error", "error": types.ClaudeError{Type: "api_error", Message: message}})
+	} else {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": types.OpenAIError{Message: message, Type: "new_api_error", Code: "model_list_pending"}})
+	}
+	return true
+}
+
+func ListModels(c *gin.Context, modelType int) {
+	userModelNames, ownerGroups, ok := requestModelNames(c)
+	if !ok || len(userModelNames) == 0 && answerModelsPending(c, modelType, ownerGroups, "") {
+		return
 	}
 
 	ownerByModel := map[string]string{}
@@ -355,6 +380,8 @@ func DashboardListModels(c *gin.Context) {
 			modelsByChannel[channelType] = models
 		}
 	}
+	// A built-in list says nothing about types whose upstreams report their own.
+	maps.DeleteFunc(modelsByChannel, func(channelType int, _ []string) bool { return model.HasLiveModels(channelType) })
 	c.JSON(200, gin.H{
 		"success": true,
 		"data":    modelsByChannel,
@@ -370,7 +397,12 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
-	if aiModel, ok := openAIModelsMap[modelId]; ok {
+	names, ownerGroups, ok := requestModelNames(c)
+	if !ok {
+		return
+	}
+	if slices.Contains(names, modelId) {
+		aiModel := buildOpenAIModel(modelId, getPreferredModelOwners([]string{modelId}, ownerGroups))
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
 			c.JSON(200, dto.AnthropicModel{
@@ -382,7 +414,7 @@ func RetrieveModel(c *gin.Context, modelType int) {
 		default:
 			c.JSON(200, aiModel)
 		}
-	} else {
+	} else if !answerModelsPending(c, modelType, ownerGroups, modelId) {
 		openAIError := types.OpenAIError{
 			Message: fmt.Sprintf("The model '%s' does not exist", modelId),
 			Type:    "invalid_request_error",

@@ -15,15 +15,6 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterResponsesWebSocket,
 }
 
-// Registered once before serving. This predicate must never perform I/O:
-// the in-memory selector holds channelSyncLock during candidate filtering.
-var CodexCatalogAllows func(*Channel, string) bool
-
-func codexCatalogMatches(ch *Channel, name string) bool {
-	return ch == nil || ch.Type != constant.ChannelTypeCodex ||
-		CodexCatalogAllows == nil || CodexCatalogAllows(ch, name)
-}
-
 // ChannelSatisfiesFilters reports whether ch passes every filter.
 // On false, it returns the first violated filter in filterEvalOrder for error
 // attribution.
@@ -31,8 +22,11 @@ func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.Channe
 	if ch == nil {
 		return false, ""
 	}
-	if !codexCatalogMatches(ch, modelName) {
-		return false, "codex_catalog"
+	switch ch.liveModelState(modelName) {
+	case LiveModelAbsent:
+		return false, dto.FilterModelCatalog
+	case LiveModelUnknown:
+		return false, dto.FilterModelCatalogPending
 	}
 	if !ch.hasRelayKey(modelName, filters) {
 		return false, "upstream_unavailable"
@@ -61,7 +55,7 @@ func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter
 	kept = make([]int, 0, len(ids))
 	for _, id := range ids {
 		ch := channelsIDM[id]
-		if ch == nil || (codexCatalogMatches(ch, modelName) && ch.hasRelayKey(modelName, filters)) {
+		if ch == nil || (ch.liveModelState(modelName) == LiveModelServed && ch.hasRelayKey(modelName, filters)) {
 			kept = append(kept, id)
 		}
 	}

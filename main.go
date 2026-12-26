@@ -117,14 +117,14 @@ func main() {
 	// The first plugin sync finishes before the server accepts requests, so no
 	// request runs without the uploaded plugins.
 	controller.SyncTaskPluginsOnce()
-	service.StartCodexCatalog()
+	service.StartLiveModels(controller.ListUpstreamModels)
 
 	// Every node reloads a topic within seconds of a write to it on any node.
 	// The periodic reloads below stay for writes that do not bump a topic.
 	service.RegisterSyncTopic(model.SyncTopicOptions, func(context.Context) error { return model.LoadOptionsFromDatabase() })
 	if common.MemoryCacheEnabled || common.IsMasterNode {
 		service.RegisterSyncTopic(model.SyncTopicChannels, func(ctx context.Context) error {
-			service.RefreshChangedCodexChannels()
+			service.RefreshChangedLiveModels()
 			if common.MemoryCacheEnabled {
 				model.InitChannelCache()
 			}

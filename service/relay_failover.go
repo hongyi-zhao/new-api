@@ -97,7 +97,7 @@ func RecordRelayFailure(c *gin.Context, channel types.ChannelError, name string,
 	switch {
 	case status == http.StatusNotFound && upstreamCodeIsModelDenial(err):
 		if channel.ChannelType == constant.ChannelTypeCodex {
-			liveCodex.reject(channel.ChannelId, channel.UsingKey, name, status, upstreamCode(err))
+			liveModels.reject(channel.ChannelId, channel.UsingKey, name, status, upstreamCode(err))
 		}
 	case status == 401 || status == 402 || status == 429:
 		name = ""

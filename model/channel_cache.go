@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,10 @@ var channelsIDM map[int]*Channel                     // all channels include dis
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
+
+// upstreamModelChannelIDs are the channels that serve whatever their upstream
+// lists. They need no configured model, so the map above may not name them.
+var upstreamModelChannelIDs []int
 var channelSyncLock sync.RWMutex
 
 // channelCacheReloadLock runs one channel cache reload at a time, so a reload
@@ -70,6 +75,9 @@ func InitChannelCache() {
 		if channel.Status != common.ChannelStatusEnabled {
 			continue // skip disabled channels
 		}
+		if channel.Models == "" {
+			continue
+		}
 		for group := range strings.SplitSeq(channel.Group, ",") {
 			// Channels and abilities are read in two queries without a shared
 			// snapshot, and a channel write updates the two tables separately.
@@ -116,6 +124,12 @@ func InitChannelCache() {
 	}
 	channelsIDM = newChannelId2channel
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
+	upstreamModelChannelIDs = nil
+	for _, channel := range channels {
+		if channel.ServesUpstreamModels() {
+			upstreamModelChannelIDs = append(upstreamModelChannelIDs, channel.Id)
+		}
+	}
 	channelSyncLock.Unlock()
 	// Lock ordering: InvalidatePricingCache acquires updatePricingLock, and
 	// GetPricing (holding updatePricingLock) nests channelSyncLock.RLock via
@@ -152,9 +166,10 @@ func GetRandomSatisfiedChannel(
 	channels, _ := filterCandidateIDs(group2model2channels[group][model], model, filters)
 
 	// If no channels found, try to find channels with the normalized model name.
-	if len(channels) == 0 {
-		normalizedModel := ratio_setting.RoutingMatchModelName(model)
-		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
+	// Channels serving their upstream's list compete under that name.
+	normalizedModel := ratio_setting.RoutingMatchModelName(model)
+	if len(channels) == 0 || normalizedModel == model {
+		channels, _ = filterCandidateIDs(addUpstreamModelChannels(group, group2model2channels[group][normalizedModel]), model, filters)
 	}
 
 	if len(channels) == 0 {
@@ -325,6 +340,10 @@ func CacheUpdateChannel(channel *Channel) {
 		channel2advancedCustomConfig = make(map[int]*kitdto.AdvancedCustomConfig)
 	}
 	delete(channel2advancedCustomConfig, channel.Id)
+	upstreamModelChannelIDs = slices.DeleteFunc(slices.Clone(upstreamModelChannelIDs), func(id int) bool { return id == channel.Id })
+	if channel.ServesUpstreamModels() {
+		upstreamModelChannelIDs = append(upstreamModelChannelIDs, channel.Id)
+	}
 	if channel.Type == constant.ChannelTypeAdvancedCustom {
 		if config := channel.GetOtherSettings().AdvancedCustom; config != nil {
 			channel2advancedCustomConfig[channel.Id] = config

@@ -137,6 +137,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			if len(models) > 0 {
 				testModel = strings.TrimSpace(models[0])
 			}
+			if testModel == "" && channel.ServesUpstreamModels() {
+				return testResult{localErr: errors.New("this channel serves the models its upstream lists; choose a test model first")}
+			}
 			if testModel == "" {
 				testModel = "gpt-4o-mini"
 			}
