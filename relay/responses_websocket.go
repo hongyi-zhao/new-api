@@ -712,6 +712,12 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 			return types.NewErrorWithStatusCode(errors.New("the connection channel is no longer allowed for this group and model"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
 	}
+	switch channel.KeyModelState(s.lockedKey, model) {
+	case appmodel.LiveModelAbsent:
+		return types.NewErrorWithStatusCode(errors.New("the connection credential is no longer offered this model"), types.ErrorCode(appdto.FilterModelCatalog), http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	case appmodel.LiveModelUnknown:
+		return types.NewErrorWithStatusCode(errors.New("the upstream model list is not available yet"), types.ErrorCode(appdto.FilterModelCatalogPending), http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
 	for key, value := range s.lockedContext {
 		c.Set(string(key), value)
 	}

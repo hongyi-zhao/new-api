@@ -286,6 +286,40 @@ func TestRestoreConnectionContextRejectsChangedAdvancedCustomRoute(t *testing.T)
 	assert.ErrorContains(t, apiErr, "upstream route changed")
 }
 
+type fixedModelState model.LiveModelState
+
+func (state fixedModelState) State(*model.Channel, string, string) model.LiveModelState {
+	return model.LiveModelState(state)
+}
+
+func (fixedModelState) Published(*model.Channel, string) []string { return nil }
+
+func TestRestoreConnectionContextRechecksTheLiveModelList(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	channel := &model.Channel{Name: "locked", Key: "sk-test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, BaseURL: new("http://upstream.example")}
+	channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
+	require.NoError(t, database.Create(channel).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	service.GetChannelConstraints(c).AddPin(appdto.ChannelPin{ChannelId: channel.Id, Source: appdto.PinSourceToken, Rank: appdto.PinRankToken, RetryMode: appdto.PinRetrySingleAttempt})
+	session := &responsesWSSession{lockedChannelID: channel.Id, lockedModel: "ws-model", lockedKey: "sk-test",
+		lockedContext: map[constant.ContextKey]any{constant.ContextKeyChannelBaseUrl: channel.GetBaseURL(), constant.ContextKeyChannelHeaderOverride: channel.GetHeaderOverride()}}
+	previous := model.LiveModels
+	t.Cleanup(func() { model.LiveModels = previous })
+	for state, status := range map[model.LiveModelState]int{
+		model.LiveModelServed: 0, model.LiveModelAbsent: http.StatusForbidden, model.LiveModelUnknown: http.StatusServiceUnavailable,
+	} {
+		model.LiveModels = fixedModelState(state)
+		apiErr := session.restoreConnectionContext(c, "ws-model")
+		if status == 0 {
+			require.Nil(t, apiErr)
+			continue
+		}
+		require.NotNil(t, apiErr)
+		assert.Equal(t, status, apiErr.StatusCode)
+	}
+}
+
 func TestResponsesWSChannelRoutingRequiresExplicitOptIn(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	database := setupRelayChannelDB(t)
