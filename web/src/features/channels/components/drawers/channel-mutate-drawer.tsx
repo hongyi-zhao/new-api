@@ -156,6 +156,7 @@ import {
   FIELD_PASSTHROUGH_TYPES,
   FIELD_DESCRIPTIONS,
   FIELD_PLACEHOLDERS,
+  LIVE_MODEL_TYPES,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../../constants'
@@ -174,6 +175,7 @@ import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   channelFormSchema,
   routingFormSchema,
+  servesUpstreamModels,
   channelsQueryKeys,
   getAdvancedCustomStats,
   transformChannelToFormDefaults,
@@ -358,6 +360,7 @@ const SENSITIVE_FORM_FIELDS = [
   'claude_beta_query',
   'ollama_openai_chat',
   'disable_task_polling_sleep',
+  'serve_upstream_models',
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
@@ -803,18 +806,6 @@ export function ChannelMutateDrawer({
     () => allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
     [allModelsData]
   )
-
-  // Get basic models for the current channel type
-  const basicModels = useMemo(() => {
-    if (!allModelsList.length) return []
-    // Filter models based on common patterns for specific types
-    if (currentType === 1) {
-      return allModelsList.filter(
-        (model) => model.startsWith('gpt-') || model.startsWith('text-')
-      )
-    }
-    return allModelsList
-  }, [allModelsList, currentType])
 
   // Get prefill groups
   const prefillGroups = useMemo(
@@ -1418,15 +1409,15 @@ export function ChannelMutateDrawer({
 
   // Handle model operations
   const handleFillRelatedModels = useCallback(() => {
-    if (!basicModels.length) {
+    if (!allModelsList.length) {
       toast.info(t('No related models available for this channel type'))
       return
     }
-    updateModels(basicModels)
+    updateModels(allModelsList)
     toast.success(
-      t('Filled {{count}} related model(s)', { count: basicModels.length })
+      t('Filled {{count}} related model(s)', { count: allModelsList.length })
     )
-  }, [basicModels, updateModels, t])
+  }, [allModelsList, updateModels, t])
 
   const handleClearModels = useCallback(() => {
     form.setValue('models', '')
@@ -1850,8 +1841,9 @@ export function ChannelMutateDrawer({
       // Normalize models array
       const normalizedModels = parseModelsString(data.models || '')
 
-      // Check for missing models in model_mapping
-      if (hasModelMapping) {
+      // Check for missing models in model_mapping. A channel serving its
+      // upstream's list serves the aliases without naming them.
+      if (hasModelMapping && !servesUpstreamModels(data)) {
         const missingModels = findMissingModelsInMapping(
           modelMappingValue,
           normalizedModels
@@ -3375,7 +3367,9 @@ export function ChannelMutateDrawer({
                 >
                   <div className='flex items-start justify-between gap-3'>
                     <div className='min-w-0 space-y-1'>
-                      <FormLabel required>{t('Models')}</FormLabel>
+                      <FormLabel required={!servesUpstreamModels(formValues)}>
+                        {t('Models')}
+                      </FormLabel>
                       <FormDescription>
                         {t(FIELD_DESCRIPTIONS.MODELS)}
                       </FormDescription>
@@ -3503,6 +3497,32 @@ export function ChannelMutateDrawer({
                 </FormItem>
               )}
             />
+
+            {LIVE_MODEL_TYPES.has(currentType) && (
+              <FormField
+                control={form.control}
+                name='serve_upstream_models'
+                render={({ field }) => (
+                  <FormItem className='mt-4 flex items-center justify-between gap-3 border-y py-3'>
+                    <div className='space-y-0.5'>
+                      <FormLabel>{t('Serve all upstream models')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        disabled={sensitiveLocked}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            )}
 
             {modelFetchable && (
               <div aria-live='polite' className='mt-4 space-y-3'>
@@ -3650,16 +3670,19 @@ export function ChannelMutateDrawer({
                 </p>
               </div>
               <div className='flex flex-wrap gap-2'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={handleFillRelatedModels}
-                  disabled={!basicModels.length}
-                >
-                  <FileText className='mr-2 h-4 w-4' aria-hidden='true' />
-                  {t('Fill Related Models')}
-                </Button>
+                {/* Built-in names say nothing about a live upstream list. */}
+                {!LIVE_MODEL_TYPES.has(currentType) && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={handleFillRelatedModels}
+                    disabled={!allModelsList.length}
+                  >
+                    <FileText className='mr-2 h-4 w-4' aria-hidden='true' />
+                    {t('Fill Related Models')}
+                  </Button>
+                )}
                 {modelFetchable && (
                   <>
                     <Button

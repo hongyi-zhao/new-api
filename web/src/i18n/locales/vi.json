@@ -1,6 +1,10 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Invalid channel scheduling settings": "Cài đặt điều phối kênh không hợp lệ",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Cung cấp mọi mô hình mà thượng nguồn liệt kê cho từng khóa, làm mới khoảng mỗi phút. Có thể để trống danh sách mô hình. Hãy đặt mô hình kiểm tra để dùng chức năng kiểm tra kênh.",
     "Preferred channel first": "Ưu tiên kênh chỉ định",
     "Drain in order": "Dùng lần lượt đến khi hết",
     "Highest remaining percentage": "Ưu tiên tỷ lệ còn lại cao nhất",
@@ -8,6 +12,7 @@
     "Earliest expiry": "Ưu tiên hết hạn sớm nhất",
     "Free plan first": "Ưu tiên gói miễn phí",
     "Lowest marginal cost": "Ưu tiên chi phí biên thấp nhất",
+    "Serve all upstream models": "Cung cấp mọi mô hình thượng nguồn",
     "Use existing channel weights.": "Dùng trọng số kênh hiện tại.",
     "Try this channel first when eligible. Other channels remain available.": "Thử kênh này trước nếu đủ điều kiện. Các kênh khác vẫn có thể thay thế.",
     "Use the listed order, then unlisted channels in ascending ID order.": "Theo thứ tự dưới đây, sau đó theo ID tăng dần của các kênh còn lại.",
@@ -47,9 +52,6 @@
     "Check now": "Kiểm tra ngay",
     "Next check": "Lần kiểm tra sau",
     "Window": "Khoảng thời gian",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_bản sao",
     "，": ", ",
     ", and": ", và",

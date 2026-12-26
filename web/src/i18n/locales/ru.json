@@ -1,6 +1,10 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Invalid channel scheduling settings": "Недопустимые настройки выбора канала",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Предоставлять все модели, которые вышестоящий сервис перечисляет для каждого ключа, с обновлением примерно раз в минуту. Список моделей можно оставить пустым. Для проверки канала укажите тестовую модель.",
     "Preferred channel first": "Предпочтительный канал первым",
     "Drain in order": "По очереди до исчерпания",
     "Highest remaining percentage": "Наибольший процент остатка",
@@ -8,6 +12,7 @@
     "Earliest expiry": "Ближайшее окончание срока",
     "Free plan first": "Сначала бесплатные",
     "Lowest marginal cost": "Минимальные предельные затраты",
+    "Serve all upstream models": "Предоставлять все модели провайдера",
     "Use existing channel weights.": "Использовать текущие веса каналов.",
     "Try this channel first when eligible. Other channels remain available.": "Начинать с указанного канала, если он подходит. Остальные остаются доступными.",
     "Use the listed order, then unlisted channels in ascending ID order.": "Сначала по списку, затем по возрастанию ID остальных каналов.",
@@ -47,9 +52,6 @@
     "Check now": "Проверить сейчас",
     "Next check": "Следующая проверка",
     "Window": "Период",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_копировать",
     "，": ", ",
     ", and": ", и",

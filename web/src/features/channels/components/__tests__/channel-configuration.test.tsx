@@ -2507,6 +2507,43 @@ test('switching edited channels discards a pending model list from the previous 
   expect(screen.getByRole('checkbox', { name: 'second-model' })).toBeVisible()
 })
 
+test('an Anthropic channel can serve every upstream model with an empty model list', async () => {
+  editingChannel.type = 14
+  editingChannel.models = 'claude-typed'
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  expect(
+    screen.queryByRole('button', { name: 'Fill Related Models' })
+  ).not.toBeInTheDocument()
+  await user.click(
+    screen.getByRole('switch', { name: 'Serve all upstream models' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Clear All' }))
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const saved = put.mock.calls[0]?.[1] as { models: null; settings: string }
+  expect(saved.models).toBeNull()
+  expect(JSON.parse(saved.settings)).toMatchObject({
+    serve_upstream_models: true,
+  })
+})
+
+test('a channel without a live model list has no switch to serve every upstream model', async () => {
+  editingChannel.type = 43
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  expect(
+    screen.queryByRole('switch', { name: 'Serve all upstream models' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Fill Related Models' })
+  ).toBeInTheDocument()
+})
+
 test('an unknown saved type remains editable without selecting a new provider', async () => {
   editingChannel = { ...editingChannel, type: 999 }
   const put = vi

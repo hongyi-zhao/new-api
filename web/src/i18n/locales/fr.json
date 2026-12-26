@@ -1,6 +1,10 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Invalid channel scheduling settings": "Paramètres de répartition des canaux invalides",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "Propose tous les modèles que le fournisseur en amont liste pour chaque clé, actualisés environ chaque minute. Le champ Modèles peut rester vide. Définissez un modèle de test pour utiliser les tests de canal.",
     "Preferred channel first": "Canal préféré en premier",
     "Drain in order": "Épuiser dans l’ordre",
     "Highest remaining percentage": "Pourcentage restant le plus élevé",
@@ -8,6 +12,7 @@
     "Earliest expiry": "Échéance la plus proche",
     "Free plan first": "Offre gratuite en premier",
     "Lowest marginal cost": "Coût marginal le plus bas",
+    "Serve all upstream models": "Servir tous les modèles en amont",
     "Use existing channel weights.": "Utiliser les poids actuels des canaux.",
     "Try this channel first when eligible. Other channels remain available.": "Essayer ce canal en premier si possible. Les autres restent disponibles.",
     "Use the listed order, then unlisted channels in ascending ID order.": "Suivre l’ordre de la liste, puis trier les autres canaux par ID croissant.",
@@ -47,9 +52,6 @@
     "Check now": "Vérifier maintenant",
     "Next check": "Prochaine vérification",
     "Window": "Période",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copie",
     "，": ", ",
     ", and": ", et",

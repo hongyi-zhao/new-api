@@ -27,6 +27,7 @@ import {
   MODEL_FETCHABLE_TYPES,
 } from '../../constants'
 import { channelSchema } from '../../types'
+import { getChannelConfigurationState } from '../channel-configuration'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,
@@ -51,6 +52,61 @@ function newAPIForm(baseUrl: string) {
     models: 'gpt-5',
   }
 }
+
+describe('channels that serve every upstream model', () => {
+  test.each([1, 14])('type %i may leave its models empty', (type) => {
+    const values = {
+      ...newAPIForm('https://upstream.example'),
+      type,
+      models: '',
+      serve_upstream_models: true,
+    }
+    expect(channelFormSchema.safeParse(values).success).toBe(true)
+    expect(
+      getChannelConfigurationState(values, {}, false).sections.connection
+    ).toBe('ready')
+    const saved = transformFormDataToCreatePayload(values).channel
+    expect(saved.models).toBeNull()
+    expect(JSON.parse(saved.settings ?? '')).toMatchObject({
+      serve_upstream_models: true,
+    })
+    const reopened = transformChannelToFormDefaults(
+      channelSchema.parse({
+        id: 7,
+        name: 'Saved',
+        type,
+        key: '',
+        status: 1,
+        created_time: 1,
+        test_time: 0,
+        response_time: 0,
+        balance_updated_time: 0,
+        models: '',
+        group: 'default',
+        settings: saved.settings,
+      })
+    )
+    expect(reopened.serve_upstream_models).toBe(true)
+  })
+
+  test('models stay required without the switch or on other types', () => {
+    const base = { ...newAPIForm('https://upstream.example'), models: '' }
+    for (const values of [
+      { ...base, type: 1 },
+      { ...base, serve_upstream_models: true },
+    ]) {
+      const result = channelFormSchema.safeParse(values)
+      expect(result.error?.issues.map((issue) => issue.path[0])).toEqual([
+        'models',
+      ])
+      expect(
+        JSON.parse(
+          transformFormDataToCreatePayload(values).channel.settings ?? ''
+        )
+      ).not.toHaveProperty('serve_upstream_models')
+    }
+  })
+})
 
 describe('New API channel', () => {
   test('explicit direct survives validation while unknown proxy modes fail', () => {

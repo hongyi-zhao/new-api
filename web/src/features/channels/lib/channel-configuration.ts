@@ -27,7 +27,11 @@ import {
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
 import { CHANNEL_TYPE_ADVANCED_CUSTOM } from './advanced-custom'
-import { channelFormSchema, type ChannelFormValues } from './channel-form'
+import {
+  channelFormSchema,
+  servesUpstreamModels,
+  type ChannelFormValues,
+} from './channel-form'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 export type ChannelProviderTarget =
@@ -246,7 +250,7 @@ export function getChannelConfigurationState(
     !connectionInvalid &&
     values.name.trim() &&
     values.type > 0 &&
-    values.models.trim() &&
+    (values.models.trim() || servesUpstreamModels(values)) &&
     (keyOptional || values.key?.trim())
   ) {
     sections.connection = 'ready'

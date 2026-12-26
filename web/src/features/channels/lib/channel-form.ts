@@ -28,6 +28,7 @@ import {
   CHANNEL_STATUS,
   ERROR_MESSAGES,
   FIELD_PASSTHROUGH_TYPES,
+  LIVE_MODEL_TYPES,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
@@ -202,6 +203,23 @@ function addRequiredIssue(
   })
 }
 
+/** Whether the channel serves every model its upstream lists. */
+export function servesUpstreamModels(data: {
+  type: number
+  serve_upstream_models?: boolean
+}): boolean {
+  return LIVE_MODEL_TYPES.has(data.type) && data.serve_upstream_models === true
+}
+
+function requireModels(
+  data: { type: number; models: string; serve_upstream_models?: boolean },
+  ctx: z.RefinementCtx
+): void {
+  if (!data.models && !servesUpstreamModels(data)) {
+    addRequiredIssue(ctx, 'models', ERROR_MESSAGES.REQUIRED_MODELS)
+  }
+}
+
 export const channelFormSchema = z
   .object({
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
@@ -212,7 +230,7 @@ export const channelFormSchema = z
     request_plugins: z.array(z.string()).optional(),
     key: z.string(),
     openai_organization: z.string().optional(),
-    models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
+    models: z.string(), // may stay empty, see requireModels
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
     model_mapping: z
       .string()
@@ -294,6 +312,7 @@ export const channelFormSchema = z
     claude_beta_query: z.boolean().optional(), // Anthropic: beta query passthrough
     ollama_openai_chat: z.boolean().optional(), // Ollama: OpenAI-compatible /v1/chat/completions instead of native /api/chat
     disable_task_polling_sleep: z.boolean().optional(),
+    serve_upstream_models: z.boolean().optional(), // Types with live model lists
     // Upstream model update settings (stored in settings JSON)
     upstream_model_update_check_enabled: z.boolean().optional(),
     upstream_model_update_auto_sync_enabled: z.boolean().optional(),
@@ -310,6 +329,7 @@ export const channelFormSchema = z
       .optional(),
   })
   .superRefine((data, ctx) => {
+    requireModels(data, ctx)
     if (
       [
         3,
@@ -438,7 +458,9 @@ export const channelFormSchema = z
 
 // Routing-only edits omit provider configuration. Keep the individual field
 // constraints without validating a set of routes the operator cannot read.
-export const routingFormSchema = z.object(channelFormSchema.shape)
+export const routingFormSchema = z
+  .object(channelFormSchema.shape)
+  .superRefine(requireModels)
 
 export type ChannelFormValues = z.infer<typeof channelFormSchema>
 
@@ -505,6 +527,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   claude_beta_query: false,
   ollama_openai_chat: false,
   disable_task_polling_sleep: false,
+  serve_upstream_models: false,
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
@@ -593,6 +616,7 @@ export function transformChannelToFormDefaults(
   let claudeBetaQuery = false
   let ollamaOpenAIChat = false
   let disableTaskPollingSleep = false
+  let serveUpstreamModels = false
   let upstreamModelUpdateCheckEnabled = false
   let upstreamModelUpdateAutoSyncEnabled = false
   let upstreamModelUpdateIgnoredModels = ''
@@ -620,6 +644,7 @@ export function transformChannelToFormDefaults(
       claudeBetaQuery = parsed.claude_beta_query === true
       ollamaOpenAIChat = parsed.ollama_openai_chat === true
       disableTaskPollingSleep = parsed.disable_task_polling_sleep === true
+      serveUpstreamModels = parsed.serve_upstream_models === true
       upstreamModelUpdateCheckEnabled =
         parsed.upstream_model_update_check_enabled === true
       upstreamModelUpdateAutoSyncEnabled =
@@ -692,6 +717,7 @@ export function transformChannelToFormDefaults(
     claude_beta_query: claudeBetaQuery,
     ollama_openai_chat: ollamaOpenAIChat,
     disable_task_polling_sleep: disableTaskPollingSleep,
+    serve_upstream_models: serveUpstreamModels,
     allow_safety_identifier: allowSafetyIdentifier,
     upstream_model_update_check_enabled: upstreamModelUpdateCheckEnabled,
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
@@ -869,6 +895,12 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
 
   settingsObj.disable_task_polling_sleep =
     formData.disable_task_polling_sleep === true
+
+  if (servesUpstreamModels(formData)) {
+    settingsObj.serve_upstream_models = true
+  } else {
+    delete settingsObj.serve_upstream_models
+  }
 
   // Upstream model update settings (for model-fetchable channel types; a
   // plugin channel shows them when its plugin can list models)

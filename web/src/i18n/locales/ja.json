@@ -1,6 +1,10 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Invalid channel scheduling settings": "チャネルのスケジュール設定が無効です",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "アップストリームが各キーに対して一覧に載せる全モデルを提供し、約 1 分ごとに更新します。モデルは空のままで構いません。チャネルテストを使うにはテストモデルを設定してください。",
     "Preferred channel first": "指定チャネルを優先",
     "Drain in order": "順番に使い切る",
     "Highest remaining percentage": "残量の割合が高い順",
@@ -8,6 +12,7 @@
     "Earliest expiry": "有効期限が近い順",
     "Free plan first": "無料プランを優先",
     "Lowest marginal cost": "限界費用が低い順",
+    "Serve all upstream models": "アップストリームの全モデルを提供",
     "Use existing channel weights.": "既存のチャネルの重みを使用します。",
     "Try this channel first when eligible. Other channels remain available.": "指定したチャネルが利用できる場合に優先します。他のチャネルにも切り替えられます。",
     "Use the listed order, then unlisted channels in ascending ID order.": "一覧の順に使用し、残りは ID の昇順で使用します。",
@@ -47,9 +52,6 @@
     "Check now": "今すぐ確認",
     "Next check": "次回確認",
     "Window": "期間",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copy",
     "，": "、",
     ", and": "、および",

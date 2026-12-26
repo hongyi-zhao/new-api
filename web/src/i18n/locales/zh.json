@@ -1,6 +1,10 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Invalid channel scheduling settings": "渠道调度设置无效",
+    "Offer every model the upstream lists for each key, refreshed about every minute. Models may stay empty. Set a test model to use channel tests.": "提供上游为每个密钥列出的全部模型，约每分钟刷新一次。模型列表可以留空。如需使用渠道测试，请设置测试模型。",
     "Preferred channel first": "指定优先",
     "Drain in order": "顺序耗尽",
     "Highest remaining percentage": "按剩余额度比例均衡",
@@ -8,6 +12,7 @@
     "Earliest expiry": "最早到期优先",
     "Free plan first": "免费优先",
     "Lowest marginal cost": "低边际成本优先",
+    "Serve all upstream models": "提供上游全部模型",
     "Use existing channel weights.": "沿用现有渠道权重。",
     "Try this channel first when eligible. Other channels remain available.": "指定渠道符合条件时优先使用，其他渠道仍可接替。",
     "Use the listed order, then unlisted channels in ascending ID order.": "按下方顺序逐个使用，未列出的渠道按 ID 从小到大接替。",
@@ -47,9 +52,6 @@
     "Check now": "立即查询",
     "Next check": "下次查询",
     "Window": "时间窗口",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_复制",
     "，": "，",
     ", and": "，和",
